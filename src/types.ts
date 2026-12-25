@@ -1,0 +1,123 @@
+export type WalletType = 'dakhal' | 'account';
+export type EntryType = 'in' | 'out' | 'transfer';
+export type NavTab = 'home' | 'history' | 'close' | 'settings';
+
+export interface EditAuditItem {
+  editedAt: string; // ISO timestamp
+  note: string;
+  summary: string;
+}
+
+export interface TransactionEntry {
+  id: string;
+  type: EntryType;
+  amount: number; // positive PKR amount
+  wallet: WalletType; // 'in' | 'out': wallet affected; 'transfer': source wallet
+  toWallet?: WalletType; // 'transfer': destination wallet
+  labelId?: string | null; // 'out': linked custom label id
+  labelSnapshot?: string | null; // preserved historical label name
+  labelColorSnapshot?: string | null; // preserved hex color
+  description: string;
+  date: string; // local YYYY-MM-DD
+  time: string; // local HH:mm (24h)
+  timestamp: number; // epoch ms constructed from local date + time
+  createdAt: string; // ISO
+  updatedAt?: string; // ISO
+  editedAfterClose?: boolean;
+  editHistory?: EditAuditItem[];
+}
+
+export interface CustomLabel {
+  id: string;
+  name: string;
+  color: string;
+  archived: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OpeningAdjustment {
+  previousDakhal: number;
+  previousAccount: number;
+  newDakhal: number;
+  newAccount: number;
+  note: string;
+  adjustedAt: string; // ISO
+}
+
+export interface DailyClosing {
+  actualDakhal: number;
+  actualAccount: number;
+  expectedDakhalAtClose: number;
+  expectedAccountAtClose: number;
+  diffDakhalAtClose: number; // actual - expected (+ over, - short, 0 matched)
+  diffAccountAtClose: number;
+  closedAt: string; // ISO
+  note?: string;
+  revisionCount: number;
+  lastModifiedAfterCloseAt?: string;
+}
+
+export interface DailyRecord {
+  date: string; // YYYY-MM-DD
+  openingDakhal: number;
+  openingAccount: number;
+  openingConfirmed: boolean;
+  openingSourceDate: string | null;
+  openingSourceType: 'initial' | 'verified_closing' | 'unclosed_carry' | 'manual';
+  openingAdjustmentHistory: OpeningAdjustment[];
+  closing: DailyClosing | null;
+  isClosed: boolean;
+  updatedAt: string;
+}
+
+export interface ResolvedOpening {
+  dakhal: number;
+  account: number;
+  sourceDate: string | null;
+  sourceType: 'initial' | 'verified_closing' | 'unclosed_carry' | 'manual';
+  confirmed: boolean;
+  adjustments: OpeningAdjustment[];
+}
+
+export interface DaySnapshot {
+  date: string;
+  opening: ResolvedOpening;
+  dakhalIn: number;
+  accountIn: number;
+  dakhalOut: number;
+  accountOut: number;
+  transferDakhalToAccount: number;
+  transferAccountToDakhal: number;
+  expectedDakhal: number;
+  expectedAccount: number;
+  combinedAmount: number;
+  totalWentOut: number;
+  dakhalGotToday: number;
+  accountGotToday: number;
+  entries: TransactionEntry[];
+  isClosed: boolean;
+  closing: DailyClosing | null;
+  hasPostCloseChange: boolean;
+  liveDiffDakhal: number | null;
+  liveDiffAccount: number | null;
+  mismatchStatus: 'open' | 'matched' | 'over' | 'short' | 'mixed';
+}
+
+export interface BackupPayload {
+  app: 'DailyHisaab';
+  schemaVersion: 1;
+  exportedAt: string;
+  poweredBy: 'Fayaz Jamali';
+  data: {
+    entries: TransactionEntry[];
+    dailyRecords: DailyRecord[];
+    labels: CustomLabel[];
+    lastBackupAt?: string;
+  };
+}
+
+export type DatePreset = 'today' | 'yesterday' | 'this_week' | 'this_month' | 'this_year' | 'all_time';
+export type HistoryDateMode = 'preset' | 'single' | 'range';
+export type WalletFilter = 'all' | 'dakhal' | 'account';

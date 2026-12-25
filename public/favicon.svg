@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="116" fill="#0F172A"/>
+  <!-- Crisp dual-wallet ledger mark representing Dakhal & Account -->
+  <rect x="108" y="128" width="296" height="114" rx="28" fill="#10B981"/>
+  <rect x="108" y="270" width="296" height="114" rx="28" fill="#3B82F6"/>
+  <!-- Cash drawer knob / balance accent -->
+  <rect x="196" y="172" width="120" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.95"/>
+  <!-- Digital wallet indicator dot & bar -->
+  <circle cx="164" cy="327" r="16" fill="#FFFFFF" fill-opacity="0.95"/>
+  <rect x="200" y="314" width="152" height="26" rx="13" fill="#FFFFFF" fill-opacity="0.95"/>
+</svg>
