@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">DailyHisaab</string>
+    <string name="title_activity_main">DailyHisaab</string>
+    <string name="package_name">com.fayazjamali.dailyhisaab</string>
+    <string name="custom_url_scheme">com.fayazjamali.dailyhisaab</string>
+</resources>
