@@ -13,6 +13,7 @@ import {
   MessageCircle,
   Pencil,
   Plus,
+  RefreshCw,
   Share2,
   ShieldCheck,
   Smartphone,
@@ -32,13 +33,22 @@ import {
   hexToRgba,
 } from '../utils/format';
 import { formatPhoneDisplay } from '../utils/whatsapp';
+import { getCurrentBundleVersion } from '../utils/updater';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-export const SettingsView: React.FC = () => {
+interface SettingsViewProps {
+  onManualUpdateCheck?: () => Promise<void>;
+  checkingUpdate?: boolean;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  onManualUpdateCheck,
+  checkingUpdate = false,
+}) => {
   const {
     language,
     setLanguage,
@@ -837,10 +847,31 @@ export const SettingsView: React.FC = () => {
           </svg>
         </div>
         <h3 className="mt-3 text-base font-bold text-slate-900">DailyHisaab</h3>
-        <p className="mt-0.5 text-xs font-medium text-slate-500">Version 1.1.0 · {t.aboutSub}</p>
-        <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-700">
-          <ShieldCheck className="h-3.5 w-3.5" />
-          {t.offlineBadgeText}
+        <p className="mt-0.5 text-xs font-medium text-slate-500">
+          {getCurrentBundleVersion()} · {t.aboutSub}
+        </p>
+        <div className="mt-3 flex flex-col items-center gap-2">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-700">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {t.offlineBadgeText}
+          </div>
+          {onManualUpdateCheck && (
+            <button
+              type="button"
+              onClick={onManualUpdateCheck}
+              disabled={checkingUpdate}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3.5 text-[11.5px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3 w-3 ${checkingUpdate ? 'animate-spin' : ''}`} />
+              {checkingUpdate
+                ? isUrdu
+                  ? 'Check ho raha hai...'
+                  : 'Checking...'
+                : isUrdu
+                  ? 'Update Check Karein'
+                  : 'Check for updates'}
+            </button>
+          )}
         </div>
         <p className="mt-4 border-t border-slate-100 pt-3 text-xs font-medium text-slate-400">
           DailyHisaab — {t.poweredBy} <span className="font-semibold text-slate-600">Fayaz Jamali</span>

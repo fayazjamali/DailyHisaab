@@ -9,5 +9,11 @@
     "allowMixedContent": false,
     "captureInput": true,
     "backgroundColor": "#F3F5F8"
+  },
+  "plugins": {
+    "CapacitorUpdater": {
+      "autoUpdate": false,
+      "statsUrl": ""
+    }
   }
 }

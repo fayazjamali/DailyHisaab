@@ -7,21 +7,75 @@ import { EntryModal } from './components/EntryModal';
 import { OpeningAdjustModal } from './components/OpeningAdjustModal';
 import { WhatsAppReportModal } from './components/WhatsAppReportModal';
 import { ExportReceiptModal } from './components/ExportReceiptModal';
+import { UpdateBanner } from './components/UpdateBanner';
 import { HomeView } from './views/HomeView';
 import { HistoryView } from './views/HistoryView';
 import { CloseDayView } from './views/CloseDayView';
 import { SettingsView } from './views/SettingsView';
+import { OtaUpdateInfo, checkForOtaUpdate } from './utils/updater';
 
 const AppShell: React.FC = () => {
-  const { ready, activeTab, toast, dismissToast } = useHisaab();
+  const { ready, activeTab, toast, dismissToast, showToast, language } = useHisaab();
   const [minSplashDone, setMinSplashDone] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<OtaUpdateInfo | null>(null);
+  const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => setMinSplashDone(true), 550);
     return () => clearTimeout(t);
   }, []);
 
+  // Check GitHub Releases for OTA web bundle updates cleanly in the background
+  useEffect(() => {
+    let active = true;
+    const runCheck = () => {
+      void checkForOtaUpdate().then((info) => {
+        if (!active || !info) return;
+        setAvailableUpdate(info);
+      });
+    };
+
+    const initialTimer = setTimeout(runCheck, 1500);
+    const onOnline = () => runCheck();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') runCheck();
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      active = false;
+      clearTimeout(initialTimer);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  const handleManualUpdateCheck = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const info = await checkForOtaUpdate();
+      if (info) {
+        setDismissedVersion(null);
+        setAvailableUpdate(info);
+      } else {
+        showToast(
+          language === 'ur_roman'
+            ? 'App pehle se latest version par hai!'
+            : 'You are on the latest version!',
+          'info'
+        );
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
   const showSplash = !ready || !minSplashDone;
+  const showUpdateBanner =
+    Boolean(availableUpdate) && availableUpdate?.version !== dismissedVersion;
 
   return (
     <>
@@ -32,7 +86,12 @@ const AppShell: React.FC = () => {
           {activeTab === 'home' && <HomeView />}
           {activeTab === 'history' && <HistoryView />}
           {activeTab === 'close' && <CloseDayView />}
-          {activeTab === 'settings' && <SettingsView />}
+          {activeTab === 'settings' && (
+            <SettingsView
+              onManualUpdateCheck={handleManualUpdateCheck}
+              checkingUpdate={checkingUpdate}
+            />
+          )}
         </main>
 
         <BottomNav />
@@ -40,6 +99,13 @@ const AppShell: React.FC = () => {
         <OpeningAdjustModal />
         <WhatsAppReportModal />
         <ExportReceiptModal />
+
+        {showUpdateBanner && availableUpdate && (
+          <UpdateBanner
+            update={availableUpdate}
+            onDismiss={() => setDismissedVersion(availableUpdate.version)}
+          />
+        )}
 
         {/* Clean Snackbar Toast above docked bottom bar */}
         {toast && (
