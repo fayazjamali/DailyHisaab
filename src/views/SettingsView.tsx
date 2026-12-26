@@ -3,12 +3,17 @@ import {
   Archive,
   ArchiveRestore,
   Check,
+  Copy,
   Database,
   Download,
   FileJson,
   FileSpreadsheet,
+  FolderOpen,
+  Globe,
+  MessageCircle,
   Pencil,
   Plus,
+  Share2,
   ShieldCheck,
   Smartphone,
   Tag,
@@ -23,8 +28,10 @@ import {
   LABEL_COLOR_PALETTE,
   formatAuditTimestamp,
   formatPKR,
+  getTodayISO,
   hexToRgba,
 } from '../utils/format';
+import { formatPhoneDisplay } from '../utils/whatsapp';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -33,15 +40,23 @@ interface BeforeInstallPromptEvent extends Event {
 
 export const SettingsView: React.FC = () => {
   const {
+    language,
+    setLanguage,
+    t,
     entries,
     dailyRecords,
     labels,
+    whatsappContacts,
     lastBackupAt,
     labelManagerSignal,
+    whatsappSectionSignal,
     createLabel,
     updateLabel,
     toggleArchiveLabel,
     deleteLabel,
+    addWhatsAppContact,
+    deleteWhatsAppContact,
+    openDayReport,
     exportBackupJson,
     exportTransactionsCsv,
     importBackupJson,
@@ -50,15 +65,24 @@ export const SettingsView: React.FC = () => {
   } = useHisaab();
 
   const labelSectionRef = useRef<HTMLElement>(null);
+  const whatsappSectionRef = useRef<HTMLElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // WhatsApp add contact
+  const [waName, setWaName] = useState('');
+  const [waPhone, setWaPhone] = useState('');
 
   // Label editor state
   const [showCreateLabel, setShowCreateLabel] = useState(false);
   const [newName, setNewName] = useState('');
+  const [newUrduName, setNewUrduName] = useState('');
+  const [newKind, setNewKind] = useState<'out' | 'in' | 'both'>('out');
   const [newColor, setNewColor] = useState(LABEL_COLOR_PALETTE[5].hex);
 
   const [editingLabel, setEditingLabel] = useState<CustomLabel | null>(null);
   const [editName, setEditName] = useState('');
+  const [editUrduName, setEditUrduName] = useState('');
+  const [editKind, setEditKind] = useState<'out' | 'in' | 'both'>('out');
   const [editColor, setEditColor] = useState('');
 
   const [pendingDeleteLabel, setPendingDeleteLabel] = useState<CustomLabel | null>(null);
@@ -81,6 +105,12 @@ export const SettingsView: React.FC = () => {
       labelSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }, [labelManagerSignal]);
+
+  useEffect(() => {
+    if (whatsappSectionSignal > 0) {
+      whatsappSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [whatsappSectionSignal]);
 
   useEffect(() => {
     const onPrompt = (e: Event) => {
@@ -110,7 +140,7 @@ export const SettingsView: React.FC = () => {
   const usageByLabel = useMemo(() => {
     const map: Record<string, { count: number; total: number }> = {};
     for (const e of entries) {
-      if (e.type !== 'out' || !e.labelId) continue;
+      if (e.type === 'transfer' || !e.labelId) continue;
       if (!map[e.labelId]) map[e.labelId] = { count: 0, total: 0 };
       map[e.labelId].count += 1;
       map[e.labelId].total += e.amount;
@@ -122,6 +152,15 @@ export const SettingsView: React.FC = () => {
   const archivedLabels = labels.filter((l) => l.archived);
   const closedDaysCount = Object.values(dailyRecords).filter((r) => r.isClosed).length;
 
+  const handleAddContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const saved = await addWhatsAppContact(waName, waPhone);
+    if (saved) {
+      setWaName('');
+      setWaPhone('');
+    }
+  };
+
   const handleCreateLabel = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newName.trim();
@@ -130,21 +169,25 @@ export const SettingsView: React.FC = () => {
       showToast('A label with that name already exists', 'danger');
       return;
     }
-    await createLabel(trimmed, newColor);
+    await createLabel(trimmed, newColor, newUrduName, newKind);
     setNewName('');
+    setNewUrduName('');
+    setNewKind('out');
     setShowCreateLabel(false);
   };
 
   const handleStartEdit = (lbl: CustomLabel) => {
     setEditingLabel(lbl);
     setEditName(lbl.name);
+    setEditUrduName(lbl.urduName ?? '');
+    setEditKind(lbl.kind ?? 'out');
     setEditColor(lbl.color);
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingLabel || !editName.trim()) return;
-    await updateLabel(editingLabel.id, editName.trim(), editColor);
+    await updateLabel(editingLabel.id, editName.trim(), editColor, editUrduName, editKind);
     setEditingLabel(null);
   };
 
@@ -192,22 +235,22 @@ export const SettingsView: React.FC = () => {
     if (!installPrompt) return;
     await installPrompt.prompt();
     const res = await installPrompt.userChoice;
-    if (res.outcome === 'accepted') {
-      showToast('DailyHisaab installed!');
-    }
+    if (res.outcome === 'accepted') showToast('DailyHisaab installed!');
     setInstallPrompt(null);
   };
 
+  const isUrdu = language === 'ur_roman';
+
   return (
-    <div className="space-y-4 px-4 pb-36 pt-3 safe-top">
+    <div className="space-y-4 px-4 pb-28 pt-3 safe-top">
       {/* Header */}
-      <header className="flex items-center justify-between">
+      <header className="flex items-center justify-between gap-2">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">Settings</h1>
-          <p className="text-xs font-medium text-slate-500">Labels, backup &amp; app info</p>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">{t.settingsTitle}</h1>
+          <p className="text-xs font-medium text-slate-500">{t.settingsSub}</p>
         </div>
         <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-semibold whitespace-nowrap ${
             isOffline
               ? 'bg-slate-900 text-white'
               : swReady
@@ -216,13 +259,13 @@ export const SettingsView: React.FC = () => {
           }`}
         >
           <WifiOff className="h-3 w-3" />
-          {isOffline ? 'Offline Mode' : swReady ? 'Offline Ready' : 'Local Only'}
+          {isOffline ? t.offlineMode : swReady ? t.offlineReady : t.localOnly}
         </span>
       </header>
 
-      {/* Install PWA prompt banner when supported */}
+      {/* Install PWA Prompt */}
       {installPrompt && (
-        <div className="flex items-center justify-between gap-3 rounded-2xl bg-slate-900 p-4 text-white shadow-card">
+        <div className="flex items-center justify-between gap-3 rounded-2xl surface-hero p-4 text-white">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10">
               <Smartphone className="h-5 w-5 text-emerald-400" />
@@ -235,50 +278,200 @@ export const SettingsView: React.FC = () => {
           <button
             type="button"
             onClick={handleInstallClick}
-            className="rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+            className="rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950"
           >
             Install
           </button>
         </div>
       )}
 
-      {/* === 1. Custom Labels Manager === */}
+      {/* === 1. App Language Switcher (English / Roman Urdu) === */}
+      <section className="space-y-2.5 rounded-[24px] surface-card p-4 ring-1 ring-slate-100">
+        <div className="flex items-center gap-2">
+          <Globe className="h-4 w-4 text-slate-700" />
+          <h2 className="text-sm font-bold text-slate-900">{t.languageSection}</h2>
+        </div>
+        <p className="text-[11.5px] text-slate-500">{t.languageSub}</p>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setLanguage('en')}
+            className={`h-11 rounded-xl border-2 text-sm font-bold transition-all ${
+              language === 'en'
+                ? 'border-slate-900 bg-slate-900 text-white'
+                : 'border-slate-200 bg-white text-slate-700'
+            }`}
+          >
+            English
+          </button>
+          <button
+            type="button"
+            onClick={() => setLanguage('ur_roman')}
+            className={`h-11 rounded-xl border-2 text-sm font-bold transition-all ${
+              language === 'ur_roman'
+                ? 'border-emerald-600 bg-emerald-600 text-white'
+                : 'border-slate-200 bg-white text-slate-700'
+            }`}
+          >
+            Roman Urdu
+          </button>
+        </div>
+      </section>
+
+      {/* === 2. WhatsApp Numbers Manager === */}
+      <section
+        ref={whatsappSectionRef}
+        className="space-y-3 rounded-[24px] surface-card p-4 ring-1 ring-slate-100"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <MessageCircle className="h-4 w-4 text-emerald-600" />
+            <h2 className="text-sm font-bold text-slate-900">{t.whatsappSection}</h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => openDayReport(getTodayISO())}
+            className="inline-flex h-8 items-center gap-1 rounded-xl bg-emerald-600 px-3 text-[11px] font-bold text-white hover:bg-emerald-700"
+          >
+            <MessageCircle className="h-3 w-3" />
+            {t.sendTodayReport}
+          </button>
+        </div>
+
+        <p className="text-[11.5px] text-slate-500">{t.whatsappSub}</p>
+
+        <form onSubmit={handleAddContact} className="space-y-2 rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/70">
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="text"
+              placeholder={t.contactNamePlaceholder}
+              value={waName}
+              onChange={(e) => setWaName(e.target.value)}
+              maxLength={32}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+            <input
+              type="tel"
+              placeholder={t.phonePlaceholder}
+              value={waPhone}
+              onChange={(e) => setWaPhone(e.target.value)}
+              maxLength={20}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={!waPhone.trim()}
+            className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 text-xs font-bold text-white disabled:opacity-40"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {t.addNumber}
+          </button>
+        </form>
+
+        {whatsappContacts.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-slate-200 px-3 py-3 text-center text-[11.5px] text-slate-400">
+            {t.noContactsYet}
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {whatsappContacts.map((c) => (
+              <div
+                key={c.id}
+                className="flex items-center justify-between gap-2 rounded-2xl border border-slate-100 bg-slate-50/70 px-3 py-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-slate-900">{c.name}</p>
+                  <p className="text-[11px] font-medium text-slate-400 tabular-nums">
+                    {formatPhoneDisplay(c.phone)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => deleteWhatsAppContact(c.id)}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white hover:text-red-600"
+                  aria-label={`Delete ${c.name}`}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* === 3. Custom Labels Manager (with English + Urdu names) === */}
       <section
         ref={labelSectionRef}
-        className="space-y-3 rounded-[24px] bg-white p-4 shadow-card ring-1 ring-slate-100"
+        className="space-y-3 rounded-[24px] surface-card p-4 ring-1 ring-slate-100"
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Tag className="h-4 w-4 text-slate-700" />
-            <h2 className="text-sm font-bold text-slate-900">Custom Labels</h2>
+            <h2 className="text-sm font-bold text-slate-900">{t.customLabelsSection}</h2>
           </div>
           <button
             type="button"
             onClick={() => setShowCreateLabel((v) => !v)}
-            className="inline-flex h-8 items-center gap-1 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-800"
+            className="inline-flex h-8 items-center gap-1 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white"
           >
             <Plus className="h-3.5 w-3.5" />
-            New Label
+            {t.newLabelBtn}
           </button>
         </div>
 
         <p className="text-[11.5px] text-slate-500">
-          Used on Money Out entries. Deleting a label keeps its historical name safely attached to past transactions.
+          {isUrdu
+            ? 'Paisa Aaya aur Paisa Gaya dono ke liye labels. English aur Roman Urdu / Urdu naam rakhein.'
+            : 'Used on both Money In and Money Out. Add English and Roman Urdu / Urdu names.'}
         </p>
 
-        {/* Create new label form */}
         {showCreateLabel && (
           <form
             onSubmit={handleCreateLabel}
-            className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3 animate-pop-in"
+            className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 animate-pop-in"
           >
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-white p-1 ring-1 ring-slate-200">
+              {(
+                [
+                  { id: 'in' as const, label: t.moneyIn },
+                  { id: 'out' as const, label: t.moneyOut },
+                  { id: 'both' as const, label: isUrdu ? 'Dono' : 'Both' },
+                ]
+              ).map((k) => (
+                <button
+                  key={k.id}
+                  type="button"
+                  onClick={() => setNewKind(k.id)}
+                  className={`h-7 rounded-lg text-[11px] font-bold transition-colors ${
+                    newKind === k.id
+                      ? k.id === 'in'
+                        ? 'bg-emerald-600 text-white'
+                        : k.id === 'out'
+                          ? 'bg-red-600 text-white'
+                          : 'bg-slate-900 text-white'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {k.label}
+                </button>
+              ))}
+            </div>
             <input
               type="text"
-              placeholder="Label name (e.g. Fuel, Shop Rent)"
+              placeholder={t.englishNameLabel}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               maxLength={28}
               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+            />
+            <input
+              type="text"
+              placeholder={t.urduNameLabel}
+              value={newUrduName}
+              onChange={(e) => setNewUrduName(e.target.value)}
+              maxLength={36}
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none"
             />
             <div className="flex flex-wrap gap-2">
               {LABEL_COLOR_PALETTE.map((c) => (
@@ -300,38 +493,73 @@ export const SettingsView: React.FC = () => {
                 onClick={() => setShowCreateLabel(false)}
                 className="h-9 flex-1 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-600"
               >
-                Cancel
+                {t.cancel}
               </button>
               <button
                 type="submit"
                 disabled={!newName.trim()}
                 className="h-9 flex-1 rounded-xl bg-slate-900 text-xs font-bold text-white disabled:opacity-40"
               >
-                Save Label
+                {t.save}
               </button>
             </div>
           </form>
         )}
 
-        {/* Active Labels List */}
         <div className="space-y-2">
           {activeLabels.map((lbl) => {
             const usage = usageByLabel[lbl.id];
             const isEditing = editingLabel?.id === lbl.id;
+            const kind = lbl.kind ?? 'out';
 
             if (isEditing) {
               return (
                 <form
                   key={lbl.id}
                   onSubmit={handleSaveEdit}
-                  className="space-y-2.5 rounded-2xl border border-slate-300 bg-slate-50 p-3"
+                  className="space-y-2 rounded-2xl border border-slate-300 bg-slate-50 p-3"
                 >
+                  <div className="grid grid-cols-3 gap-1 rounded-xl bg-white p-1 ring-1 ring-slate-200">
+                    {(
+                      [
+                        { id: 'in' as const, label: t.moneyIn },
+                        { id: 'out' as const, label: t.moneyOut },
+                        { id: 'both' as const, label: isUrdu ? 'Dono' : 'Both' },
+                      ]
+                    ).map((k) => (
+                      <button
+                        key={k.id}
+                        type="button"
+                        onClick={() => setEditKind(k.id)}
+                        className={`h-7 rounded-lg text-[11px] font-bold transition-colors ${
+                          editKind === k.id
+                            ? k.id === 'in'
+                              ? 'bg-emerald-600 text-white'
+                              : k.id === 'out'
+                                ? 'bg-red-600 text-white'
+                                : 'bg-slate-900 text-white'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        {k.label}
+                      </button>
+                    ))}
+                  </div>
                   <input
                     type="text"
+                    placeholder={t.englishNameLabel}
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
                     maxLength={28}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold focus:border-slate-900 focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    placeholder={t.urduNameLabel}
+                    value={editUrduName}
+                    onChange={(e) => setEditUrduName(e.target.value)}
+                    maxLength={36}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium focus:border-slate-900 focus:outline-none"
                   />
                   <div className="flex flex-wrap gap-2">
                     {LABEL_COLOR_PALETTE.map((c) => (
@@ -353,14 +581,14 @@ export const SettingsView: React.FC = () => {
                       onClick={() => setEditingLabel(null)}
                       className="h-8 flex-1 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-600"
                     >
-                      Cancel
+                      {t.cancel}
                     </button>
                     <button
                       type="submit"
                       className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-xl bg-slate-900 text-xs font-bold text-white"
                     >
                       <Check className="h-3.5 w-3.5" />
-                      Update
+                      {t.save}
                     </button>
                   </div>
                 </form>
@@ -373,20 +601,33 @@ export const SettingsView: React.FC = () => {
                 className="flex items-center justify-between gap-2 rounded-2xl border border-slate-100 bg-slate-50/70 px-3 py-2.5"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span
-                    className="h-3.5 w-3.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: lbl.color }}
-                  />
+                  <span className="h-3.5 w-3.5 shrink-0 rounded-full" style={{ backgroundColor: lbl.color }} />
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-slate-900">{lbl.name}</p>
-                    <p className="text-[11px] font-medium text-slate-400 tabular-nums">
+                    <div className="flex items-center gap-1.5">
+                      <p className="truncate text-sm font-semibold text-slate-900">{lbl.name}</p>
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-bold uppercase ${
+                          kind === 'in'
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : kind === 'out'
+                              ? 'bg-red-100 text-red-700'
+                              : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {kind === 'in' ? 'IN' : kind === 'out' ? 'OUT' : 'BOTH'}
+                      </span>
+                    </div>
+                    {lbl.urduName && (
+                      <p className="text-[11.5px] font-medium text-slate-600">{lbl.urduName}</p>
+                    )}
+                    <p className="text-[10.5px] font-medium text-slate-400 tabular-nums">
                       {usage
                         ? `${usage.count} ${usage.count === 1 ? 'entry' : 'entries'} · ${formatPKR(usage.total)}`
-                        : 'No entries yet'}
+                        : '0 entries'}
                     </p>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex shrink-0 items-center gap-0.5">
                   <button
                     type="button"
                     onClick={() => handleStartEdit(lbl)}
@@ -400,7 +641,6 @@ export const SettingsView: React.FC = () => {
                     onClick={() => toggleArchiveLabel(lbl.id)}
                     className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-white hover:text-amber-600"
                     aria-label={`Archive ${lbl.name}`}
-                    title="Archive label"
                   >
                     <Archive className="h-3.5 w-3.5" />
                   </button>
@@ -418,7 +658,6 @@ export const SettingsView: React.FC = () => {
           })}
         </div>
 
-        {/* Archived Labels */}
         {archivedLabels.length > 0 && (
           <div className="space-y-1.5 border-t border-slate-100 pt-3">
             <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
@@ -458,14 +697,13 @@ export const SettingsView: React.FC = () => {
         )}
       </section>
 
-      {/* === 2. Offline Backup & Restore === */}
-      <section className="space-y-3 rounded-[24px] bg-white p-4 shadow-card ring-1 ring-slate-100">
+      {/* === 4. Backup & Restore (with clear storage location guide!) === */}
+      <section className="space-y-3 rounded-[24px] surface-card p-4 ring-1 ring-slate-100">
         <div className="flex items-center gap-2">
           <Database className="h-4 w-4 text-slate-700" />
-          <h2 className="text-sm font-bold text-slate-900">Backup &amp; Restore</h2>
+          <h2 className="text-sm font-bold text-slate-900">{t.backupSection}</h2>
         </div>
 
-        {/* Local Storage Stats */}
         <div className="grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 p-3 text-center">
           <div>
             <p className="text-lg font-bold text-slate-900 tabular-nums">{entries.length}</p>
@@ -487,24 +725,51 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
 
-        {lastBackupAt && (
-          <p className="text-[11px] font-medium text-emerald-700">
-            Last JSON backup: {formatAuditTimestamp(lastBackupAt)}
-          </p>
-        )}
+        {/* Clear Explanation of Where Data Goes */}
+        <div className="flex items-start gap-2.5 rounded-2xl bg-blue-50/80 p-3 text-xs leading-relaxed text-blue-900 ring-1 ring-blue-100">
+          <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
+          <div className="space-y-1">
+            <p className="font-bold">{t.howToRestoreTitle}</p>
+            <p className="text-[11.5px] text-blue-800">{t.backupWhereHint}</p>
+            <p className="text-[11px] font-semibold text-blue-900">
+              {lastBackupAt
+                ? `${t.lastBackupLabel}: ${formatAuditTimestamp(lastBackupAt)}`
+                : t.neverBackedUp}
+            </p>
+          </div>
+        </div>
 
         <div className="space-y-2">
           <button
             type="button"
-            onClick={exportBackupJson}
+            onClick={() => exportBackupJson('download')}
             className="flex h-11 w-full items-center justify-between rounded-2xl bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800"
           >
             <span className="inline-flex items-center gap-2.5">
               <FileJson className="h-4 w-4 text-emerald-400" />
-              Export Full Backup (.json)
+              {t.exportJsonBtn}
             </span>
             <Download className="h-4 w-4 text-slate-300" />
           </button>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => exportBackupJson('share')}
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              {isUrdu ? 'Drive / WhatsApp' : 'Share to Drive'}
+            </button>
+            <button
+              type="button"
+              onClick={() => exportBackupJson('copy')}
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              {t.copyBackupBtn}
+            </button>
+          </div>
 
           <button
             type="button"
@@ -514,7 +779,7 @@ export const SettingsView: React.FC = () => {
           >
             <span className="inline-flex items-center gap-2.5">
               <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-              Export All Transactions (.csv)
+              {t.exportCsvBtn}
             </span>
             <Download className="h-4 w-4 text-slate-400" />
           </button>
@@ -529,13 +794,13 @@ export const SettingsView: React.FC = () => {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex h-11 w-full items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            className="flex h-11 w-full items-center justify-between rounded-2xl border border-blue-200 bg-blue-50/70 px-4 text-sm font-bold text-blue-900 hover:bg-blue-100"
           >
             <span className="inline-flex items-center gap-2.5">
               <Upload className="h-4 w-4 text-blue-600" />
-              Import Backup (.json)
+              {t.importJsonBtn}
             </span>
-            <span className="text-xs font-medium text-slate-400">Restore</span>
+            <span className="text-xs font-semibold text-blue-700">{t.restoreText}</span>
           </button>
         </div>
 
@@ -555,13 +820,13 @@ export const SettingsView: React.FC = () => {
             className="flex h-10 w-full items-center justify-center gap-2 rounded-2xl border border-red-200 bg-red-50 text-xs font-bold text-red-700 hover:bg-red-100"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            Reset All Local Data
+            {t.resetAllBtn}
           </button>
         </div>
       </section>
 
-      {/* === 3. About DailyHisaab === */}
-      <section className="rounded-[24px] bg-white p-5 text-center shadow-card ring-1 ring-slate-100">
+      {/* === 5. About === */}
+      <section className="rounded-[24px] surface-card p-5 text-center ring-1 ring-slate-100">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-900 shadow-sm">
           <svg viewBox="0 0 64 64" className="h-9 w-9" aria-hidden="true">
             <rect x="8" y="12" width="48" height="18" rx="5" fill="#10B981" />
@@ -572,19 +837,17 @@ export const SettingsView: React.FC = () => {
           </svg>
         </div>
         <h3 className="mt-3 text-base font-bold text-slate-900">DailyHisaab</h3>
-        <p className="mt-0.5 text-xs font-medium text-slate-500">
-          Version 1.0.0 · Dakhal &amp; Account Tracker
-        </p>
+        <p className="mt-0.5 text-xs font-medium text-slate-500">Version 1.1.0 · {t.aboutSub}</p>
         <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-700">
           <ShieldCheck className="h-3.5 w-3.5" />
-          100% offline · stored only on this device
+          {t.offlineBadgeText}
         </div>
         <p className="mt-4 border-t border-slate-100 pt-3 text-xs font-medium text-slate-400">
-          DailyHisaab — Powered By <span className="font-semibold text-slate-600">Fayaz Jamali</span>
+          DailyHisaab — {t.poweredBy} <span className="font-semibold text-slate-600">Fayaz Jamali</span>
         </p>
       </section>
 
-      {/* Delete Label Confirmation Dialog */}
+      {/* Delete Label Confirmation */}
       {pendingDeleteLabel && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
@@ -596,7 +859,7 @@ export const SettingsView: React.FC = () => {
           >
             <h3 className="text-base font-bold text-slate-900">Delete "{pendingDeleteLabel.name}"?</h3>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-              Past transactions will <strong className="text-slate-700">not</strong> be deleted. Their historical label name "{pendingDeleteLabel.name}" stays preserved on older records.
+              Past transactions will stay safe with "{pendingDeleteLabel.name}" preserved on old records.
             </p>
             <div className="mt-4 flex gap-2">
               <button
@@ -604,7 +867,7 @@ export const SettingsView: React.FC = () => {
                 onClick={() => setPendingDeleteLabel(null)}
                 className="h-10 flex-1 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
               >
-                Cancel
+                {t.cancel}
               </button>
               <button
                 type="button"
@@ -612,9 +875,9 @@ export const SettingsView: React.FC = () => {
                   await deleteLabel(pendingDeleteLabel.id);
                   setPendingDeleteLabel(null);
                 }}
-                className="h-10 flex-1 rounded-xl bg-red-600 text-xs font-bold text-white hover:bg-red-700"
+                className="h-10 flex-1 rounded-xl bg-red-600 text-xs font-bold text-white"
               >
-                Delete Label
+                {t.delete}
               </button>
             </div>
           </div>
@@ -642,8 +905,7 @@ export const SettingsView: React.FC = () => {
               </button>
             </div>
             <p className="mt-1.5 text-xs text-slate-500">
-              This will replace current device data with the backup file exported on{' '}
-              <strong>{formatAuditTimestamp(importPreview.exportedAt)}</strong>.
+              Exported on <strong>{formatAuditTimestamp(importPreview.exportedAt)}</strong>. Current data on this phone will be replaced.
             </p>
             <div className="mt-3 grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 p-3 text-center">
               <div>
@@ -671,12 +933,12 @@ export const SettingsView: React.FC = () => {
                 onClick={() => setImportPreview(null)}
                 className="h-10 flex-1 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
               >
-                Cancel
+                {t.cancel}
               </button>
               <button
                 type="button"
                 onClick={handleConfirmImport}
-                className="h-10 flex-1 rounded-xl bg-slate-900 text-xs font-bold text-white hover:bg-slate-800"
+                className="h-10 flex-1 rounded-xl bg-slate-900 text-xs font-bold text-white"
               >
                 Restore Now
               </button>
@@ -685,7 +947,7 @@ export const SettingsView: React.FC = () => {
         </div>
       )}
 
-      {/* Reset All Data Double-Confirmation Modal */}
+      {/* Reset Double-Confirm Modal */}
       {showResetModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
@@ -695,9 +957,9 @@ export const SettingsView: React.FC = () => {
             className="w-full max-w-[380px] rounded-3xl bg-white p-5 shadow-2xl animate-pop-in"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-base font-bold text-red-700">Reset All Local Data?</h3>
+            <h3 className="text-base font-bold text-red-700">Reset All Data?</h3>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-              All entries, daily closings, and custom labels will be permanently erased from this device. Export a JSON backup first if you might need them.
+              Export a JSON backup first! All local entries, closings, labels, and WhatsApp numbers will be erased.
             </p>
             <div className="mt-3">
               <label className="mb-1 block text-[11px] font-semibold text-slate-500">
@@ -717,13 +979,13 @@ export const SettingsView: React.FC = () => {
                 onClick={() => setShowResetModal(false)}
                 className="h-10 flex-1 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
               >
-                Cancel
+                {t.cancel}
               </button>
               <button
                 type="button"
                 onClick={handleConfirmReset}
                 disabled={resetConfirmText.trim().toUpperCase() !== 'RESET'}
-                className="h-10 flex-1 rounded-xl bg-red-600 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-40"
+                className="h-10 flex-1 rounded-xl bg-red-600 text-xs font-bold text-white disabled:opacity-40"
               >
                 Erase Everything
               </button>

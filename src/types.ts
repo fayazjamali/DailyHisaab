@@ -1,6 +1,8 @@
 export type WalletType = 'dakhal' | 'account';
 export type EntryType = 'in' | 'out' | 'transfer';
 export type NavTab = 'home' | 'history' | 'close' | 'settings';
+export type AppLanguage = 'en' | 'ur_roman';
+export type ReportLanguage = 'en' | 'ur_roman' | 'ur';
 
 export interface EditAuditItem {
   editedAt: string; // ISO timestamp
@@ -16,6 +18,7 @@ export interface TransactionEntry {
   toWallet?: WalletType; // 'transfer': destination wallet
   labelId?: string | null; // 'out': linked custom label id
   labelSnapshot?: string | null; // preserved historical label name
+  labelUrduSnapshot?: string | null; // preserved historical Urdu / Roman Urdu name
   labelColorSnapshot?: string | null; // preserved hex color
   description: string;
   date: string; // local YYYY-MM-DD
@@ -27,14 +30,36 @@ export interface TransactionEntry {
   editHistory?: EditAuditItem[];
 }
 
+export type LabelKind = 'out' | 'in' | 'both';
+
 export interface CustomLabel {
   id: string;
   name: string;
+  urduName?: string; // Roman Urdu / Urdu display name
   color: string;
+  kind?: LabelKind; // defaults to 'out' for backward compatibility
   archived: boolean;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface WhatsAppContact {
+  id: string;
+  name: string;
+  phone: string; // normalized digits e.g. 923001234567
+  createdAt: string;
+}
+
+export interface ExportReceipt {
+  filename: string;
+  kind: 'json' | 'csv';
+  exportedAt: string;
+  sizeBytes: number;
+  entryCount: number;
+  dateRangeLabel: string;
+  method: 'download' | 'share' | 'copy';
+  locationHint: string;
 }
 
 export interface OpeningAdjustment {
@@ -107,15 +132,26 @@ export interface DaySnapshot {
 
 export interface BackupPayload {
   app: 'DailyHisaab';
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   exportedAt: string;
   poweredBy: 'Fayaz Jamali';
   data: {
     entries: TransactionEntry[];
     dailyRecords: DailyRecord[];
     labels: CustomLabel[];
+    whatsappContacts?: WhatsAppContact[];
+    language?: AppLanguage;
     lastBackupAt?: string;
   };
+}
+
+export interface WhatsAppReportPayload {
+  mode: 'day' | 'range';
+  title: string;
+  dayDate?: string;
+  startDate?: string;
+  endDate?: string;
+  walletFilter?: WalletFilter;
 }
 
 export type DatePreset = 'today' | 'yesterday' | 'this_week' | 'this_month' | 'this_year' | 'all_time';

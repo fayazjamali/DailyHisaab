@@ -19,12 +19,13 @@ export function roundMoney(value: number): number {
 export function getEntryDisplayLabel(
   entry: TransactionEntry,
   labelsMap: Record<string, CustomLabel>
-): { id: string; name: string; color: string; isArchivedOrDeleted: boolean } {
+): { id: string; name: string; urduName?: string; color: string; isArchivedOrDeleted: boolean } {
   if (entry.labelId && labelsMap[entry.labelId]) {
     const lbl = labelsMap[entry.labelId];
     return {
       id: lbl.id,
       name: lbl.name,
+      urduName: lbl.urduName,
       color: lbl.color,
       isArchivedOrDeleted: lbl.archived,
     };
@@ -33,6 +34,7 @@ export function getEntryDisplayLabel(
     return {
       id: entry.labelId || `hist_${entry.labelSnapshot.toLowerCase().replace(/\s+/g, '_')}`,
       name: entry.labelSnapshot,
+      urduName: entry.labelUrduSnapshot || undefined,
       color: entry.labelColorSnapshot || UNCATEGORIZED_COLOR,
       isArchivedOrDeleted: true,
     };
@@ -40,6 +42,7 @@ export function getEntryDisplayLabel(
   return {
     id: UNCATEGORIZED_LABEL_ID,
     name: UNCATEGORIZED_LABEL_NAME,
+    urduName: 'Bina Label',
     color: UNCATEGORIZED_COLOR,
     isArchivedOrDeleted: false,
   };
@@ -86,10 +89,6 @@ function groupEntriesByDate(entries: TransactionEntry[]): Record<string, Transac
   return grouped;
 }
 
-/**
- * Resolves the opening balance for any target date by walking chronologically
- * from the earliest recorded date (or latest verified closing before target).
- */
 export function resolveOpeningForDate(
   targetDate: string,
   entriesByDate: Record<string, TransactionEntry[]>,
@@ -107,7 +106,6 @@ export function resolveOpeningForDate(
     };
   }
 
-  // Collect all known dates strictly earlier than targetDate
   const priorDateSet = new Set<string>();
   for (const d of Object.keys(entriesByDate)) {
     if (d < targetDate) priorDateSet.add(d);
@@ -128,7 +126,6 @@ export function resolveOpeningForDate(
     };
   }
 
-  // Walk chronologically to carry forward verified closings (or expected balances for unclosed days)
   let runningDakhal = 0;
   let runningAccount = 0;
   let lastSourceDate: string | null = null;
@@ -245,7 +242,9 @@ export function computeDaySnapshot(
 export interface LabelSpendBreakdown {
   id: string;
   name: string;
+  urduName?: string;
   color: string;
+  kind: 'in' | 'out' | 'both';
   total: number;
   count: number;
   isHistorical: boolean;
@@ -265,6 +264,7 @@ export interface RangeSummary {
   selectedLabelTotal: number;
   selectedLabelCount: number;
   labelBreakdown: LabelSpendBreakdown[];
+  inLabelBreakdown: LabelSpendBreakdown[];
   mismatchDates: string[];
   dailySnapshots: DaySnapshot[];
 }
@@ -285,7 +285,6 @@ export function computeRangeSummary(
     .filter((e) => e.date >= safeStart && e.date <= safeEnd)
     .sort((a, b) => b.timestamp - a.timestamp);
 
-  // Filter by wallet first for summary totals
   const walletEntries = allRangeEntries.filter((e) => {
     if (walletFilter === 'all') return true;
     if (e.type === 'transfer') {
@@ -300,27 +299,50 @@ export function computeRangeSummary(
   let accountOut = 0;
   let transferTotal = 0;
 
-  const labelTotalsMap = new Map<string, LabelSpendBreakdown>();
+  const outTotalsMap = new Map<string, LabelSpendBreakdown>();
+  const inTotalsMap = new Map<string, LabelSpendBreakdown>();
 
   for (const e of walletEntries) {
     const amt = Number(e.amount) || 0;
     if (e.type === 'in') {
       if (e.wallet === 'dakhal') dakhalIn += amt;
       else accountIn += amt;
+
+      if (e.labelId || e.labelSnapshot) {
+        const info = getEntryDisplayLabel(e, labelsMap);
+        const prev = inTotalsMap.get(info.id);
+        if (prev) {
+          prev.total = roundMoney(prev.total + amt);
+          prev.count += 1;
+        } else {
+          inTotalsMap.set(info.id, {
+            id: info.id,
+            name: info.name,
+            urduName: info.urduName,
+            color: info.color,
+            kind: labelsMap[info.id]?.kind ?? 'in',
+            total: roundMoney(amt),
+            count: 1,
+            isHistorical: info.isArchivedOrDeleted,
+          });
+        }
+      }
     } else if (e.type === 'out') {
       if (e.wallet === 'dakhal') dakhalOut += amt;
       else accountOut += amt;
 
       const info = getEntryDisplayLabel(e, labelsMap);
-      const prev = labelTotalsMap.get(info.id);
+      const prev = outTotalsMap.get(info.id);
       if (prev) {
         prev.total = roundMoney(prev.total + amt);
         prev.count += 1;
       } else {
-        labelTotalsMap.set(info.id, {
+        outTotalsMap.set(info.id, {
           id: info.id,
           name: info.name,
+          urduName: info.urduName,
           color: info.color,
+          kind: labelsMap[info.id]?.kind ?? 'out',
           total: roundMoney(amt),
           count: 1,
           isHistorical: info.isArchivedOrDeleted,
@@ -331,14 +353,15 @@ export function computeRangeSummary(
     }
   }
 
-  const labelBreakdown = Array.from(labelTotalsMap.values()).sort((a, b) => b.total - a.total);
+  const labelBreakdown = Array.from(outTotalsMap.values()).sort((a, b) => b.total - a.total);
+  const inLabelBreakdown = Array.from(inTotalsMap.values()).sort((a, b) => b.total - a.total);
 
-  // Apply label highlight filter to displayed entries list
   const hasLabelFilter = selectedLabelIds.length > 0;
   const labelSet = new Set(selectedLabelIds);
   const filteredEntries = hasLabelFilter
     ? walletEntries.filter((e) => {
-        if (e.type !== 'out') return false;
+        if (e.type === 'transfer') return false;
+        if (e.type === 'in' && !e.labelId && !e.labelSnapshot) return false;
         const info = getEntryDisplayLabel(e, labelsMap);
         return labelSet.has(info.id);
       })
@@ -348,7 +371,6 @@ export function computeRangeSummary(
     ? roundMoney(filteredEntries.reduce((sum, e) => sum + (Number(e.amount) || 0), 0))
     : 0;
 
-  // Build daily snapshots for dates in range that have entries or dailyRecords
   const activeDatesSet = new Set<string>();
   for (const e of allRangeEntries) activeDatesSet.add(e.date);
   for (const d of Object.keys(dailyRecords)) {
@@ -377,6 +399,7 @@ export function computeRangeSummary(
     selectedLabelTotal,
     selectedLabelCount: hasLabelFilter ? filteredEntries.length : 0,
     labelBreakdown,
+    inLabelBreakdown,
     mismatchDates,
     dailySnapshots,
   };

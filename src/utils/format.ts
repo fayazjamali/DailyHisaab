@@ -197,6 +197,75 @@ export function downloadFile(content: string, filename: string, mimeType: string
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes))} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function getByteSize(content: string): number {
+  try {
+    return new Blob([content]).size;
+  } catch {
+    return content.length;
+  }
+}
+
+export async function shareFileOrDownload(
+  content: string,
+  filename: string,
+  mimeType: string,
+  title: string
+): Promise<'share' | 'download'> {
+  try {
+    const file = new File([content], filename, { type: mimeType });
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.canShare === 'function' &&
+      navigator.canShare({ files: [file] })
+    ) {
+      await navigator.share({
+        title,
+        text: `${title} (${filename})`,
+        files: [file],
+      });
+      return 'share';
+    }
+  } catch (err) {
+    // User cancelled share sheet or platform threw — fall back only if share unsupported
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+  }
+  downloadFile(content, filename, mimeType);
+  return 'download';
+}
+
+export async function copyTextSafely(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function parseAmountInput(raw: string): number {
   const cleaned = raw.replace(/[^0-9.]/g, '');
   const parts = cleaned.split('.');

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -7,10 +7,12 @@ import {
   Banknote,
   Calendar,
   Check,
+  ChevronDown,
   Clock,
   History,
   Plus,
   Smartphone,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -19,13 +21,32 @@ import { useHisaab } from '../context/HisaabContext';
 import {
   LABEL_COLOR_PALETTE,
   formatAuditTimestamp,
+  formatDisplayDate,
   formatPKR,
+  formatTime12h,
   getCurrentTimeHHMM,
   getTodayISO,
   hexToRgba,
   parseAmountInput,
 } from '../utils/format';
+import { getLocalizedLabelName } from '../utils/i18n';
 
+interface HistorySuggestion {
+  text: string;
+  count: number;
+  lastTimestamp: number;
+  lastAmount: number;
+  lastWallet: WalletType;
+  lastLabelId: string | null;
+  lastType: EntryType;
+}
+
+/**
+ * Keyboard-friendly compact Entry Sheet with:
+ * - Labels for BOTH Money In (e.g. Shop Sale, Client Collection) and Money Out (e.g. Expense, Suppliers)
+ * - Smart 1-tap auto-suggestions from previous entries & history (description, wallet, label, optional amount)
+ * - visualViewport tracking so sticky Save stays right above the Android soft keyboard
+ */
 export const EntryModal: React.FC = () => {
   const {
     entryModalOpen,
@@ -33,15 +54,18 @@ export const EntryModal: React.FC = () => {
     entryDefaultType,
     entryDateOverride,
     closeEntryModal,
+    entries,
     activeLabels,
     labelsMap,
     dailyRecords,
     saveEntry,
     deleteEntry,
     createLabel,
+    language,
+    t,
   } = useHisaab();
 
-  const [type, setType] = useState<EntryType>('out');
+  const [type, setType] = useState<EntryType>('in');
   const [amountStr, setAmountStr] = useState('');
   const [wallet, setWallet] = useState<WalletType>('dakhal');
   const [toWallet, setToWallet] = useState<WalletType>('account');
@@ -50,19 +74,49 @@ export const EntryModal: React.FC = () => {
   const [date, setDate] = useState(getTodayISO());
   const [time, setTime] = useState(getCurrentTimeHHMM());
   const [editNote, setEditNote] = useState('');
+  const [suggestedAmountHint, setSuggestedAmountHint] = useState<number | null>(null);
+
+  const [showDateTimePickers, setShowDateTimePickers] = useState(false);
 
   // Inline new label creation
   const [showNewLabel, setShowNewLabel] = useState(false);
   const [newLabelName, setNewLabelName] = useState('');
-  const [newLabelColor, setNewLabelColor] = useState(LABEL_COLOR_PALETTE[5].hex);
+  const [newLabelUrdu, setNewLabelUrdu] = useState('');
+  const [newLabelColor, setNewLabelColor] = useState(LABEL_COLOR_PALETTE[4].hex);
 
-  // Confirm delete state
+  // Audit & delete
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showAuditLog, setShowAuditLog] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const [viewportStyle, setViewportStyle] = useState<React.CSSProperties>({});
+
   const amountRef = useRef<HTMLInputElement>(null);
+  const descRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!entryModalOpen) return;
+    const vv = window.visualViewport;
+    if (!vv) {
+      setViewportStyle({});
+      return;
+    }
+    const update = () => {
+      const keyboardOffset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      setViewportStyle({
+        maxHeight: `${Math.max(280, vv.height - 16)}px`,
+        marginBottom: keyboardOffset > 20 ? `${keyboardOffset}px` : undefined,
+      });
+    };
+    update();
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    };
+  }, [entryModalOpen]);
 
   useEffect(() => {
     if (!entryModalOpen) return;
@@ -70,8 +124,11 @@ export const EntryModal: React.FC = () => {
     setConfirmDelete(false);
     setShowNewLabel(false);
     setShowAuditLog(false);
+    setShowDateTimePickers(false);
     setEditNote('');
     setNewLabelName('');
+    setNewLabelUrdu('');
+    setSuggestedAmountHint(null);
 
     if (editingEntry) {
       setType(editingEntry.type);
@@ -91,13 +148,75 @@ export const EntryModal: React.FC = () => {
       setDescription('');
       setDate(entryDateOverride || getTodayISO());
       setTime(getCurrentTimeHHMM());
+      setNewLabelColor(entryDefaultType === 'in' ? '#059669' : '#DC2626');
     }
 
     const timer = setTimeout(() => {
       if (!editingEntry) amountRef.current?.focus();
-    }, 180);
+    }, 150);
     return () => clearTimeout(timer);
   }, [entryModalOpen, editingEntry, entryDefaultType, entryDateOverride]);
+
+  // Filter active labels matching the active entry tab ('in' or 'out' or 'both')
+  const visibleLabels = useMemo(() => {
+    if (type === 'transfer') return [];
+    return activeLabels.filter((lbl) => {
+      const k = lbl.kind ?? 'out';
+      return k === 'both' || k === type;
+    });
+  }, [activeLabels, type]);
+
+  // Build smart ranked description suggestions from previous entries & history
+  const suggestions = useMemo<HistorySuggestion[]>(() => {
+    if (editingEntry) return [];
+    const map = new Map<string, HistorySuggestion>();
+    const query = description.trim().toLowerCase();
+
+    for (const e of entries) {
+      const desc = e.description.trim();
+      if (!desc) continue;
+      // Prioritize same entry type (in / out / transfer)
+      if (e.type !== type) continue;
+      const key = desc.toLowerCase();
+      if (query && !key.includes(query)) continue;
+      if (query && key === query) continue; // Already typed exact match
+
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+        if (e.timestamp > existing.lastTimestamp) {
+          existing.lastTimestamp = e.timestamp;
+          existing.lastAmount = e.amount;
+          existing.lastWallet = e.wallet;
+          existing.lastLabelId = e.labelId ?? null;
+        }
+      } else {
+        map.set(key, {
+          text: desc,
+          count: 1,
+          lastTimestamp: e.timestamp,
+          lastAmount: e.amount,
+          lastWallet: e.wallet,
+          lastLabelId: e.labelId ?? null,
+          lastType: e.type,
+        });
+      }
+    }
+
+    return Array.from(map.values())
+      .sort((a, b) => {
+        // Prefix match boost when typing
+        if (query) {
+          const aStarts = a.text.toLowerCase().startsWith(query) ? 1 : 0;
+          const bStarts = b.text.toLowerCase().startsWith(query) ? 1 : 0;
+          if (aStarts !== bStarts) return bStarts - aStarts;
+        }
+        // Frequency + recency ranking
+        if (b.count !== a.count) return b.count - a.count;
+        return b.lastTimestamp - a.lastTimestamp;
+      })
+      .slice(0, 6);
+  }, [description, editingEntry, entries, type]);
 
   if (!entryModalOpen) return null;
 
@@ -110,6 +229,40 @@ export const EntryModal: React.FC = () => {
     setToWallet(from === 'dakhal' ? 'account' : 'dakhal');
   };
 
+  const handleSwitchType = (nextType: EntryType) => {
+    setType(nextType);
+    setSuggestedAmountHint(null);
+    if (nextType === 'transfer') {
+      setToWallet(wallet === 'dakhal' ? 'account' : 'dakhal');
+      setLabelId(null);
+    } else {
+      // Clear selected label only if it doesn't belong to the new tab
+      if (labelId) {
+        const lbl = labelsMap[labelId];
+        const k = lbl?.kind ?? 'out';
+        if (k !== 'both' && k !== nextType) {
+          setLabelId(null);
+        }
+      }
+      setNewLabelColor(nextType === 'in' ? '#059669' : '#DC2626');
+    }
+  };
+
+  const handleApplySuggestion = (s: HistorySuggestion) => {
+    setDescription(s.text);
+    setWallet(s.lastWallet);
+    if (type !== 'transfer' && s.lastLabelId && labelsMap[s.lastLabelId] && !labelsMap[s.lastLabelId].archived) {
+      setLabelId(s.lastLabelId);
+    }
+    if (!amountStr.trim() && s.lastAmount > 0) {
+      setSuggestedAmountHint(s.lastAmount);
+    }
+    // Keep keyboard smooth
+    if (parsedAmount <= 0) {
+      amountRef.current?.focus();
+    }
+  };
+
   const handleCreateInlineLabel = async () => {
     const trimmed = newLabelName.trim();
     if (!trimmed) return;
@@ -118,18 +271,21 @@ export const EntryModal: React.FC = () => {
       setLabelId(existingMatch.id);
       setShowNewLabel(false);
       setNewLabelName('');
+      setNewLabelUrdu('');
       return;
     }
-    const created = await createLabel(trimmed, newLabelColor);
+    const kind = type === 'in' ? 'in' : 'out';
+    const created = await createLabel(trimmed, newLabelColor, newLabelUrdu, kind);
     setLabelId(created.id);
     setShowNewLabel(false);
     setNewLabelName('');
+    setNewLabelUrdu('');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (parsedAmount <= 0) {
-      setError('Enter a valid amount greater than 0.');
+      setError(t.enterValidAmount);
       amountRef.current?.focus();
       return;
     }
@@ -141,7 +297,7 @@ export const EntryModal: React.FC = () => {
         amount: parsedAmount,
         wallet,
         toWallet: type === 'transfer' ? toWallet : undefined,
-        labelId: type === 'out' ? labelId : null,
+        labelId: type !== 'transfer' ? labelId : null,
         description,
         date,
         time,
@@ -171,63 +327,105 @@ export const EntryModal: React.FC = () => {
         ? 'bg-red-600 hover:bg-red-700'
         : 'bg-blue-600 hover:bg-blue-700';
 
+  const amountRing =
+    type === 'in'
+      ? 'border-emerald-500/40 focus-within:border-emerald-500 bg-emerald-50/30'
+      : type === 'out'
+        ? 'border-red-500/40 focus-within:border-red-500 bg-red-50/30'
+        : 'border-blue-500/40 focus-within:border-blue-500 bg-blue-50/30';
+
   return (
     <div
       className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/50 backdrop-blur-[2px] animate-fade-in sm:items-center sm:p-4"
       onClick={closeEntryModal}
       role="dialog"
       aria-modal="true"
-      aria-label={editingEntry ? 'Edit Entry' : 'Add Entry'}
+      aria-label={editingEntry ? t.editEntry : t.newEntry}
     >
-      <div
-        className="max-h-[92dvh] w-full max-w-[480px] overflow-y-auto rounded-t-[28px] bg-white shadow-sheet animate-slide-up sm:rounded-[28px]"
+      <form
+        onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
+        style={viewportStyle}
+        className="flex w-full max-w-[480px] flex-col overflow-hidden rounded-t-[24px] bg-white shadow-sheet animate-slide-up sm:max-h-[90dvh] sm:rounded-[24px]"
       >
-        {/* Drag handle */}
-        <div className="flex justify-center pt-2.5 sm:hidden">
-          <div className="h-1.5 w-10 rounded-full bg-slate-200" />
-        </div>
-
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 pb-3 pt-3.5">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              {editingEntry ? 'Edit Entry' : 'New Entry'}
+        {/* Compact Sticky Header with live Date & Time pill */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="text-[15.5px] font-bold text-slate-900 whitespace-nowrap">
+              {editingEntry ? t.editEntry : t.newEntry}
             </h2>
-            {editingEntry && (
-              <p className="text-xs font-medium text-slate-400">
-                Changes are saved with an audit timestamp
-              </p>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowDateTimePickers((v) => !v)}
+              className="inline-flex h-7 items-center gap-1 rounded-full bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-200 whitespace-nowrap"
+              title={t.changeDateTime}
+            >
+              <Clock className="h-3 w-3 text-slate-500" />
+              <span>{formatDisplayDate(date, { short: true })}</span>
+              <span className="text-slate-400">·</span>
+              <span>{formatTime12h(time)}</span>
+              <ChevronDown
+                className={`h-3 w-3 text-slate-400 transition-transform ${
+                  showDateTimePickers ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
           </div>
           <button
             type="button"
             onClick={closeEntryModal}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-500 transition-colors hover:bg-slate-200 hover:text-slate-700"
-            aria-label="Close modal"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200"
+            aria-label={t.close}
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 px-5 pb-6 safe-bottom">
-          {/* Closed day audit notice */}
+        {/* Scrollable Compact Body */}
+        <div className="flex-1 space-y-2.5 overflow-y-auto px-4 py-3">
+          {showDateTimePickers && (
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-2.5 ring-1 ring-slate-200/80 animate-pop-in">
+              <div>
+                <label className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <Calendar className="h-3 w-3" />
+                  {t.date}
+                </label>
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value || getTodayISO())}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <Clock className="h-3 w-3" />
+                  {t.time}
+                </label>
+                <input
+                  type="time"
+                  value={time}
+                  onChange={(e) => setTime(e.target.value || getCurrentTimeHHMM())}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
           {(isDateClosed || wasOldDateClosed) && (
-            <div className="flex items-start gap-2.5 rounded-xl bg-amber-50 px-3 py-2.5 text-xs text-amber-800 ring-1 ring-amber-200">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-              <p>
-                <span className="font-semibold">Closed day:</span> This change will be recorded in the audit trail and flag the closing check for re-verification.
-              </p>
+            <div className="flex items-center gap-2 rounded-xl bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <span>{t.closedDayAuditWarn}</span>
             </div>
           )}
 
           {/* 3 Entry Type Tabs */}
-          <div className="grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1">
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
             {(
               [
-                { id: 'in' as const, label: 'Money In', icon: ArrowDownLeft, activeCls: 'bg-emerald-600 text-white shadow-sm' },
-                { id: 'out' as const, label: 'Money Out', icon: ArrowUpRight, activeCls: 'bg-red-600 text-white shadow-sm' },
-                { id: 'transfer' as const, label: 'Transfer', icon: ArrowLeftRight, activeCls: 'bg-blue-600 text-white shadow-sm' },
+                { id: 'in' as const, label: t.moneyIn, icon: ArrowDownLeft, activeCls: 'bg-emerald-600 text-white shadow-sm' },
+                { id: 'out' as const, label: t.moneyOut, icon: ArrowUpRight, activeCls: 'bg-red-600 text-white shadow-sm' },
+                { id: 'transfer' as const, label: t.transfer, icon: ArrowLeftRight, activeCls: 'bg-blue-600 text-white shadow-sm' },
               ]
             ).map(({ id, label, icon: Icon, activeCls }) => {
               const active = type === id;
@@ -235,197 +433,164 @@ export const EntryModal: React.FC = () => {
                 <button
                   key={id}
                   type="button"
-                  onClick={() => {
-                    setType(id);
-                    if (id === 'transfer') {
-                      setToWallet(wallet === 'dakhal' ? 'account' : 'dakhal');
-                    }
-                  }}
-                  className={`flex min-h-[42px] items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 text-[12px] font-semibold transition-all ${
+                  onClick={() => handleSwitchType(id)}
+                  className={`flex h-9 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 text-[12px] font-bold transition-all ${
                     active ? activeCls : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0 stroke-[2.3]" />
+                  <Icon className="h-3.5 w-3.5 shrink-0 stroke-[2.5]" />
                   <span>{label}</span>
                 </button>
               );
             })}
           </div>
 
-          {/* Amount Input */}
+          {/* Amount Input with inline comma preview & optional last-used amount hint */}
           <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Amount (PKR)
-            </label>
             <div
-              className={`flex items-center gap-2 rounded-2xl border-2 bg-slate-50/70 px-4 py-3 transition-colors focus-within:bg-white ${
-                type === 'in'
-                  ? 'border-slate-200 focus-within:border-emerald-500'
-                  : type === 'out'
-                    ? 'border-slate-200 focus-within:border-red-500'
-                    : 'border-slate-200 focus-within:border-blue-500'
-              }`}
+              className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2 transition-colors focus-within:bg-white ${amountRing}`}
             >
-              <span className="text-xl font-bold text-slate-400">Rs.</span>
+              <span className="text-base font-bold text-slate-400">Rs.</span>
               <input
                 ref={amountRef}
                 type="text"
                 inputMode="decimal"
-                placeholder="0"
+                enterKeyHint="next"
+                placeholder={t.amountPlaceholder}
                 value={amountStr}
                 onChange={(e) => {
-                  const val = e.target.value.replace(/[^0-9.,]/g, '');
-                  setAmountStr(val);
+                  setAmountStr(e.target.value.replace(/[^0-9.,]/g, ''));
+                  setSuggestedAmountHint(null);
                   if (error) setError('');
                 }}
-                className="w-full bg-transparent text-3xl font-bold tracking-tight text-slate-900 placeholder:text-slate-300 focus:outline-none tabular-nums"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    descRef.current?.focus();
+                  }
+                }}
+                className="min-w-0 flex-1 bg-transparent text-2xl font-bold tracking-tight text-slate-900 placeholder:text-slate-300 focus:outline-none tabular-nums"
               />
+              {parsedAmount > 0 ? (
+                <span className="shrink-0 rounded-md bg-white/90 px-2 py-0.5 text-[11px] font-bold text-slate-500 ring-1 ring-slate-200 tabular-nums">
+                  {formatPKR(parsedAmount)}
+                </span>
+              ) : suggestedAmountHint ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAmountStr(String(suggestedAmountHint));
+                    setSuggestedAmountHint(null);
+                  }}
+                  className="shrink-0 rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white tabular-nums"
+                >
+                  Use {formatPKR(suggestedAmountHint)}
+                </button>
+              ) : null}
             </div>
-            {parsedAmount > 0 && (
-              <p className="mt-1 text-right text-xs font-medium text-slate-400 tabular-nums">
-                {formatPKR(parsedAmount)}
-              </p>
-            )}
-            {error && <p className="mt-1 text-xs font-semibold text-red-600">{error}</p>}
+            {error && <p className="mt-1 text-[11px] font-semibold text-red-600">{error}</p>}
           </div>
 
-          {/* Wallet Selector OR Transfer Direction */}
+          {/* Compact Wallet / Transfer Pills */}
           {type !== 'transfer' ? (
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Wallet
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {(
-                  [
-                    { id: 'dakhal' as const, title: 'Dakhal', sub: 'Cash drawer', icon: Banknote },
-                    { id: 'account' as const, title: 'Account', sub: 'JazzCash / digital', icon: Smartphone },
-                  ]
-                ).map(({ id, title, sub, icon: Icon }) => {
-                  const active = wallet === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setWallet(id)}
-                      className={`flex min-h-[58px] items-center gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 text-left transition-all ${
-                        active
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
-                    >
-                      <div
-                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                          active ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        <Icon className="h-[18px] w-[18px]" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold leading-tight">{title}</p>
-                        <p className={`text-[11px] leading-tight ${active ? 'text-slate-300' : 'text-slate-400'}`}>
-                          {sub}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: 'dakhal' as const, title: t.dakhal, sub: t.dakhalSub, icon: Banknote },
+                  { id: 'account' as const, title: t.account, sub: t.accountSub, icon: Smartphone },
+                ]
+              ).map(({ id, title, sub, icon: Icon }) => {
+                const active = wallet === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setWallet(id)}
+                    className={`flex h-10 items-center justify-center gap-1.5 rounded-xl border px-2 transition-all ${
+                      active
+                        ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-emerald-400' : 'text-slate-500'}`} />
+                    <span className="text-[12.5px] font-bold whitespace-nowrap">{title}</span>
+                    <span className={`text-[10px] whitespace-nowrap ${active ? 'text-slate-300' : 'text-slate-400'}`}>
+                      ({sub})
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           ) : (
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Transfer Direction
-              </label>
+            <div className="space-y-1">
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => handleSetTransferDirection('dakhal')}
-                  className={`flex min-h-[58px] flex-col items-center justify-center rounded-2xl border-2 px-3 py-2 transition-all ${
+                  className={`flex h-10 flex-col items-center justify-center rounded-xl border px-2 transition-all ${
                     wallet === 'dakhal'
                       ? 'border-blue-600 bg-blue-50 text-blue-700'
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                      : 'border-slate-200 bg-white text-slate-600'
                   }`}
                 >
-                  <span className="text-sm font-bold">Dakhal → Account</span>
-                  <span className="text-[11px] opacity-80">Deposit cash</span>
+                  <span className="text-[12px] font-bold whitespace-nowrap">Dakhal → Account</span>
+                  <span className="text-[9.5px] opacity-80">{t.depositHint}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSetTransferDirection('account')}
-                  className={`flex min-h-[58px] flex-col items-center justify-center rounded-2xl border-2 px-3 py-2 transition-all ${
+                  className={`flex h-10 flex-col items-center justify-center rounded-xl border px-2 transition-all ${
                     wallet === 'account'
                       ? 'border-blue-600 bg-blue-50 text-blue-700'
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                      : 'border-slate-200 bg-white text-slate-600'
                   }`}
                 >
-                  <span className="text-sm font-bold">Account → Dakhal</span>
-                  <span className="text-[11px] opacity-80">Withdraw cash</span>
+                  <span className="text-[12px] font-bold whitespace-nowrap">Account → Dakhal</span>
+                  <span className="text-[9.5px] opacity-80">{t.withdrawHint}</span>
                 </button>
               </div>
-              <p className="mt-1.5 text-[11px] font-medium text-slate-500">
-                Internal transfers keep Combined Amount and Total Went Out unchanged.
-              </p>
+              <p className="text-center text-[10.5px] text-slate-400">{t.transferNoteHint}</p>
             </div>
           )}
 
-          {/* Label Selector (Money Out only) */}
-          {type === 'out' && (
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Label
-                </label>
-                {labelId && (
-                  <button
-                    type="button"
-                    onClick={() => setLabelId(null)}
-                    className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {activeLabels.map((lbl) => {
+          {/* Labels Row — NOW AVAILABLE ON BOTH MONEY IN & MONEY OUT */}
+          {type !== 'transfer' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                {visibleLabels.map((lbl) => {
                   const selected = labelId === lbl.id;
+                  const display = getLocalizedLabelName(lbl, language);
                   return (
                     <button
                       key={lbl.id}
                       type="button"
                       onClick={() => setLabelId(selected ? null : lbl.id)}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[13px] font-semibold transition-all active:scale-95"
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold transition-all active:scale-95"
                       style={
                         selected
-                          ? {
-                              backgroundColor: lbl.color,
-                              borderColor: lbl.color,
-                              color: '#FFFFFF',
-                            }
+                          ? { backgroundColor: lbl.color, borderColor: lbl.color, color: '#FFFFFF' }
                           : {
                               backgroundColor: hexToRgba(lbl.color, 0.08),
-                              borderColor: hexToRgba(lbl.color, 0.25),
+                              borderColor: hexToRgba(lbl.color, 0.28),
                               color: lbl.color,
                             }
                       }
                     >
                       {selected ? (
-                        <Check className="h-3.5 w-3.5 stroke-[2.8]" />
+                        <Check className="h-3 w-3 stroke-[2.8]" />
                       ) : (
-                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: lbl.color }} />
+                        <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: lbl.color }} />
                       )}
-                      {lbl.name}
+                      <span className="whitespace-nowrap">{display}</span>
                     </button>
                   );
                 })}
 
-                {/* Preserve historical label if editing an entry whose label was deleted/archived */}
                 {editingEntry &&
-                  ((labelId && !activeLabels.some((l) => l.id === labelId)) ||
+                  ((labelId && !visibleLabels.some((l) => l.id === labelId)) ||
                     (!labelId && editingEntry.labelSnapshot)) && (
                     <span
-                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[13px] font-semibold text-white"
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold text-white"
                       style={{
                         backgroundColor:
                           (labelId ? labelsMap[labelId]?.color : null) ||
@@ -437,147 +602,143 @@ export const EntryModal: React.FC = () => {
                           '#64748B',
                       }}
                     >
-                      <Check className="h-3.5 w-3.5" />
-                      {(labelId ? labelsMap[labelId]?.name : null) ||
-                        editingEntry.labelSnapshot ||
-                        'Saved Label'}
+                      <Check className="h-3 w-3" />
+                      {(labelId ? labelsMap[labelId]?.name : null) || editingEntry.labelSnapshot}
                     </span>
                   )}
 
                 <button
                   type="button"
                   onClick={() => setShowNewLabel((v) => !v)}
-                  className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-dashed border-slate-300 bg-white px-3 py-1.5 text-[13px] font-semibold text-slate-600 transition-colors hover:border-slate-500 hover:text-slate-900"
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-dashed border-slate-300 bg-white px-2.5 text-[11.5px] font-semibold text-slate-600"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  New Label
+                  <Plus className="h-3 w-3" />
+                  {t.newLabelBtn}
                 </button>
               </div>
 
-              {/* Inline quick label creator */}
               {showNewLabel && (
-                <div className="mt-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3 animate-pop-in">
-                  <div className="flex gap-2">
+                <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 animate-pop-in">
+                  <div className="grid grid-cols-2 gap-1.5">
                     <input
                       type="text"
-                      placeholder="Label name (e.g. Fuel, Rent)"
+                      placeholder={t.englishNameLabel}
                       value={newLabelName}
                       onChange={(e) => setNewLabelName(e.target.value)}
                       maxLength={28}
-                      className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none"
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium focus:border-slate-900 focus:outline-none"
                     />
+                    <input
+                      type="text"
+                      placeholder="Urdu / Roman Urdu"
+                      value={newLabelUrdu}
+                      onChange={(e) => setNewLabelUrdu(e.target.value)}
+                      maxLength={28}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium focus:border-slate-900 focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex gap-1.5">
+                      {LABEL_COLOR_PALETTE.slice(0, 7).map((c) => (
+                        <button
+                          key={c.hex}
+                          type="button"
+                          onClick={() => setNewLabelColor(c.hex)}
+                          className={`h-5 w-5 rounded-full ${
+                            newLabelColor === c.hex ? 'scale-110 ring-2 ring-slate-900 ring-offset-1' : ''
+                          }`}
+                          style={{ backgroundColor: c.hex }}
+                          aria-label={c.name}
+                        />
+                      ))}
+                    </div>
                     <button
                       type="button"
                       onClick={handleCreateInlineLabel}
                       disabled={!newLabelName.trim()}
-                      className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                      className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
                     >
-                      Save
+                      {t.save}
                     </button>
-                  </div>
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    {LABEL_COLOR_PALETTE.map((c) => (
-                      <button
-                        key={c.hex}
-                        type="button"
-                        onClick={() => setNewLabelColor(c.hex)}
-                        className={`h-6 w-6 rounded-full transition-transform ${
-                          newLabelColor === c.hex ? 'scale-110 ring-2 ring-slate-900 ring-offset-2' : ''
-                        }`}
-                        style={{ backgroundColor: c.hex }}
-                        aria-label={c.name}
-                      />
-                    ))}
                   </div>
                 </div>
               )}
             </div>
           )}
 
-          {/* Description */}
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-              {type === 'in'
-                ? 'Where it came from'
-                : type === 'out'
-                  ? 'Where it went / note'
-                  : 'Description (optional)'}
-            </label>
+          {/* Description Input + Smart History Auto-Suggestions */}
+          <div className="space-y-1.5">
             <input
+              ref={descRef}
               type="text"
+              enterKeyHint="done"
               placeholder={
                 type === 'in'
-                  ? 'e.g. Cash sale, JazzCash received'
+                  ? language === 'ur_roman'
+                    ? 'Client / wajah (e.g. Ali store wasooli)'
+                    : 'Client / note (e.g. Ali store collection)'
                   : type === 'out'
-                    ? 'e.g. Electricity bill, Tea, Stock payment'
-                    : 'e.g. Moved to JazzCash'
+                    ? t.whereToPlaceholder
+                    : t.transferDescPlaceholder
               }
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               maxLength={120}
-              className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 px-3.5 py-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:outline-none"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:outline-none"
             />
+
+            {suggestions.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                {suggestions.map((s) => (
+                  <button
+                    key={s.text}
+                    type="button"
+                    onClick={() => handleApplySuggestion(s)}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200/80 transition-colors hover:bg-slate-200 active:scale-95"
+                  >
+                    <span className="whitespace-nowrap">{s.text}</span>
+                    {s.count > 1 && (
+                      <span className="rounded-full bg-white px-1 text-[9.5px] font-bold text-slate-400">
+                        {s.count}×
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Date & Time Pickers (auto-filled, editable) */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="mb-1.5 flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                <Calendar className="h-3.5 w-3.5" />
-                Date
-              </label>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value || getTodayISO())}
-                className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                <Clock className="h-3.5 w-3.5" />
-                Time
-              </label>
-              <input
-                type="time"
-                value={time}
-                onChange={(e) => setTime(e.target.value || getCurrentTimeHHMM())}
-                className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-sm font-semibold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Edit Audit Note & History */}
+          {/* Audit reason & history when editing */}
           {editingEntry && (
-            <div className="space-y-2.5 rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200/80">
+            <div className="space-y-2 rounded-xl bg-slate-50 p-2.5 ring-1 ring-slate-200/70">
               <input
                 type="text"
-                placeholder="Reason for edit (optional audit note)"
+                placeholder={t.auditReasonPlaceholder}
                 value={editNote}
                 onChange={(e) => setEditNote(e.target.value)}
                 maxLength={100}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
               />
-
               {editingEntry.editHistory && editingEntry.editHistory.length > 0 && (
                 <div>
                   <button
                     type="button"
                     onClick={() => setShowAuditLog((v) => !v)}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600"
                   >
-                    <History className="h-3.5 w-3.5" />
-                    {showAuditLog ? 'Hide' : 'View'} edit history ({editingEntry.editHistory.length})
+                    <History className="h-3 w-3" />
+                    {t.editHistory} ({editingEntry.editHistory.length})
                   </button>
                   {showAuditLog && (
-                    <div className="mt-2 space-y-1.5 border-t border-slate-200 pt-2">
+                    <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5">
                       {[...editingEntry.editHistory].reverse().map((item, idx) => (
-                        <div key={idx} className="rounded-lg bg-white px-2.5 py-1.5 text-[11px] ring-1 ring-slate-100">
-                          <div className="flex items-center justify-between gap-2">
+                        <div key={idx} className="rounded-lg bg-white px-2 py-1 text-[10.5px] ring-1 ring-slate-100">
+                          <div className="flex justify-between gap-2">
                             <span className="font-semibold text-slate-700">{item.note}</span>
                             <span className="shrink-0 text-slate-400">{formatAuditTimestamp(item.editedAt)}</span>
                           </div>
-                          <p className="mt-0.5 text-slate-500">{item.summary}</p>
+                          <p className="text-slate-500">{item.summary}</p>
                         </div>
                       ))}
                     </div>
@@ -586,17 +747,19 @@ export const EntryModal: React.FC = () => {
               )}
             </div>
           )}
+        </div>
 
-          {/* Action Buttons */}
-          <div className="flex items-center gap-2.5 pt-1">
+        {/* Sticky Footer Action Bar */}
+        <div className="shrink-0 border-t border-slate-100 bg-white px-4 py-2.5 safe-bottom">
+          <div className="flex items-center gap-2">
             {editingEntry && !confirmDelete && (
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-red-200 bg-red-50 text-red-600 transition-colors hover:bg-red-100"
-                aria-label="Delete entry"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-red-200 bg-red-50 text-red-600 hover:bg-red-100"
+                aria-label={t.delete}
               >
-                <Trash2 className="h-5 w-5" />
+                <Trash2 className="h-[18px] w-[18px]" />
               </button>
             )}
 
@@ -605,39 +768,39 @@ export const EntryModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="h-12 flex-1 rounded-2xl border border-slate-200 bg-white text-sm font-semibold text-slate-700"
+                  className="h-11 flex-1 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-700"
                 >
-                  Cancel
+                  {t.cancel}
                 </button>
                 <button
                   type="button"
                   onClick={handleDelete}
                   disabled={saving}
-                  className="h-12 flex-1 rounded-2xl bg-red-600 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                  className="h-11 flex-1 rounded-xl bg-red-600 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
                 >
-                  Confirm Delete
+                  {t.confirmDelete}
                 </button>
               </div>
             ) : (
               <button
                 type="submit"
                 disabled={saving}
-                className={`h-12 w-full rounded-2xl text-[15px] font-bold text-white shadow-sm transition-all active:scale-[0.99] disabled:opacity-60 ${accentBtn}`}
+                className={`h-11 w-full rounded-xl text-[14.5px] font-bold text-white shadow-sm transition-transform active:scale-[0.99] disabled:opacity-60 ${accentBtn}`}
               >
                 {saving
-                  ? 'Saving...'
+                  ? t.saving
                   : editingEntry
-                    ? 'Save Changes'
+                    ? t.saveChanges
                     : type === 'in'
-                      ? 'Save Money In'
+                      ? t.saveMoneyIn
                       : type === 'out'
-                        ? 'Save Money Out'
-                        : 'Save Transfer'}
+                        ? t.saveMoneyOut
+                        : t.saveTransfer}
               </button>
             )}
           </div>
-        </form>
-      </div>
+        </div>
+      </form>
     </div>
   );
 };

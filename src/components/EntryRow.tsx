@@ -1,7 +1,9 @@
 import React from 'react';
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Banknote, History, Smartphone } from 'lucide-react';
 import { CustomLabel, TransactionEntry } from '../types';
+import { useHisaab } from '../context/HisaabContext';
 import { getEntryDisplayLabel } from '../utils/calculations';
+import { getLabelDisplayByLang } from '../utils/i18n';
 import { formatDisplayDate, formatPKR, formatTime12h, hexToRgba } from '../utils/format';
 
 interface EntryRowProps {
@@ -12,22 +14,24 @@ interface EntryRowProps {
 }
 
 export const EntryRow: React.FC<EntryRowProps> = ({ entry, labelsMap, showDate = false, onSelect }) => {
+  const { language, t } = useHisaab();
   const isIn = entry.type === 'in';
   const isOut = entry.type === 'out';
   const isTransfer = entry.type === 'transfer';
 
-  const labelInfo = isOut ? getEntryDisplayLabel(entry, labelsMap) : null;
+  const hasLabel = isOut || (isIn && Boolean(entry.labelId || entry.labelSnapshot));
+  const labelInfo = hasLabel ? getEntryDisplayLabel(entry, labelsMap) : null;
+  const labelDisplay = labelInfo ? getLabelDisplayByLang(labelInfo.name, labelInfo.urduName, language) : null;
   const hasEdits = Boolean(entry.editHistory && entry.editHistory.length > 0);
 
-  const walletName = (w: 'dakhal' | 'account') => (w === 'dakhal' ? 'Dakhal' : 'Account');
+  const walletName = (w: 'dakhal' | 'account') => (w === 'dakhal' ? t.dakhal : t.account);
 
   return (
     <button
       type="button"
       onClick={() => onSelect(entry)}
-      className="flex w-full items-center gap-3 rounded-2xl bg-white px-3.5 py-3 text-left shadow-card ring-1 ring-slate-100 transition-all active:scale-[0.99] hover:ring-slate-200"
+      className="flex w-full items-center gap-3 rounded-2xl surface-card px-3.5 py-3 text-left ring-1 ring-slate-100/90 transition-all active:scale-[0.99] hover:ring-slate-200"
     >
-      {/* Semantic Icon */}
       <div
         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
           isIn
@@ -46,23 +50,19 @@ export const EntryRow: React.FC<EntryRowProps> = ({ entry, labelsMap, showDate =
         )}
       </div>
 
-      {/* Main Details */}
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <p className="truncate text-[14.5px] font-semibold text-slate-900">
-            {entry.description
-              ? entry.description
-              : isTransfer
-                ? `${walletName(entry.wallet)} → ${walletName(entry.toWallet ?? (entry.wallet === 'dakhal' ? 'account' : 'dakhal'))}`
-                : isIn
-                  ? `Money received (${walletName(entry.wallet)})`
-                  : labelInfo?.name || 'Money out'}
-          </p>
-        </div>
+        <p className="truncate text-[14px] font-semibold text-slate-900">
+          {entry.description
+            ? entry.description
+            : isTransfer
+              ? `${walletName(entry.wallet)} → ${walletName(entry.toWallet ?? (entry.wallet === 'dakhal' ? 'account' : 'dakhal'))}`
+              : isIn
+                ? labelDisplay || `${t.moneyIn} (${walletName(entry.wallet)})`
+                : labelDisplay || t.moneyOut}
+        </p>
 
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          {/* Wallet badge */}
-          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600">
             {isTransfer ? (
               <>
                 {walletName(entry.wallet)} → {walletName(entry.toWallet ?? (entry.wallet === 'dakhal' ? 'account' : 'dakhal'))}
@@ -70,31 +70,29 @@ export const EntryRow: React.FC<EntryRowProps> = ({ entry, labelsMap, showDate =
             ) : entry.wallet === 'dakhal' ? (
               <>
                 <Banknote className="h-3 w-3 text-slate-500" />
-                Dakhal
+                {t.dakhal}
               </>
             ) : (
               <>
                 <Smartphone className="h-3 w-3 text-slate-500" />
-                Account
+                {t.account}
               </>
             )}
           </span>
 
-          {/* Out Label Pill */}
-          {labelInfo && (
+          {labelInfo && labelDisplay && (
             <span
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold"
               style={{
                 backgroundColor: hexToRgba(labelInfo.color, 0.12),
                 color: labelInfo.color,
               }}
             >
               <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: labelInfo.color }} />
-              {labelInfo.name}
+              {labelDisplay}
             </span>
           )}
 
-          {/* Edited Indicator */}
           {hasEdits && (
             <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
               <History className="h-2.5 w-2.5" />
@@ -104,17 +102,16 @@ export const EntryRow: React.FC<EntryRowProps> = ({ entry, labelsMap, showDate =
         </div>
       </div>
 
-      {/* Amount & Time */}
       <div className="shrink-0 text-right">
         <p
-          className={`tabular-nums text-[15px] font-bold ${
+          className={`tabular-nums whitespace-nowrap text-[14.5px] font-bold ${
             isIn ? 'text-emerald-600' : isOut ? 'text-red-600' : 'text-blue-600'
           }`}
         >
           {isIn ? '+' : isOut ? '-' : ''}
           {formatPKR(entry.amount)}
         </p>
-        <p className="mt-0.5 text-[11px] font-medium text-slate-400">
+        <p className="mt-0.5 whitespace-nowrap text-[10.5px] font-medium text-slate-400">
           {showDate ? `${formatDisplayDate(entry.date, { short: true })} · ` : ''}
           {formatTime12h(entry.time)}
         </p>

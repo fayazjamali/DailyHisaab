@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Download,
   Lock,
+  MessageCircle,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -25,18 +26,12 @@ import {
   getTodayISO,
   hexToRgba,
 } from '../utils/format';
-
-const PRESETS: Array<{ id: DatePreset; label: string }> = [
-  { id: 'today', label: 'Today' },
-  { id: 'yesterday', label: 'Yesterday' },
-  { id: 'this_week', label: 'This Week' },
-  { id: 'this_month', label: 'This Month' },
-  { id: 'this_year', label: 'This Year' },
-  { id: 'all_time', label: 'All Time' },
-];
+import { getLabelDisplayByLang } from '../utils/i18n';
 
 export const HistoryView: React.FC = () => {
   const {
+    language,
+    t,
     entries,
     dailyRecords,
     activeLabels,
@@ -45,6 +40,7 @@ export const HistoryView: React.FC = () => {
     jumpToHomeDate,
     jumpToCloseDate,
     exportTransactionsCsv,
+    openRangeReport,
   } = useHisaab();
 
   const todayISO = getTodayISO();
@@ -60,6 +56,15 @@ export const HistoryView: React.FC = () => {
   const [onlyMismatches, setOnlyMismatches] = useState(false);
   const [drillMonth, setDrillMonth] = useState<string | null>(null);
 
+  const presets: Array<{ id: DatePreset; label: string }> = [
+    { id: 'today', label: t.today },
+    { id: 'yesterday', label: t.yesterday },
+    { id: 'this_week', label: t.thisWeek },
+    { id: 'this_month', label: t.thisMonth },
+    { id: 'this_year', label: t.thisYear },
+    { id: 'all_time', label: t.allTime },
+  ];
+
   const allDates = useMemo(() => {
     const s = new Set<string>();
     for (const e of entries) s.add(e.date);
@@ -68,9 +73,7 @@ export const HistoryView: React.FC = () => {
   }, [entries, dailyRecords]);
 
   const effectiveRange = useMemo(() => {
-    if (dateMode === 'single') {
-      return { start: singleDate, end: singleDate };
-    }
+    if (dateMode === 'single') return { start: singleDate, end: singleDate };
     if (dateMode === 'range') {
       return rangeStart <= rangeEnd
         ? { start: rangeStart, end: rangeEnd }
@@ -93,19 +96,29 @@ export const HistoryView: React.FC = () => {
     [dailyRecords, effectiveRange.end, effectiveRange.start, entries, labelsMap, selectedLabelIds, walletFilter]
   );
 
-  // Merge active labels + historical/uncategorized labels appearing in range
   const filterLabelOptions = useMemo(() => {
-    const map = new Map<string, { id: string; name: string; color: string; total: number }>();
+    const map = new Map<string, { id: string; label: string; color: string; total: number }>();
     for (const lbl of activeLabels) {
-      map.set(lbl.id, { id: lbl.id, name: lbl.name, color: lbl.color, total: 0 });
+      map.set(lbl.id, {
+        id: lbl.id,
+        label: getLabelDisplayByLang(lbl.name, lbl.urduName, language),
+        color: lbl.color,
+        total: 0,
+      });
     }
-    for (const item of summary.labelBreakdown) {
+    for (const item of [...summary.labelBreakdown, ...summary.inLabelBreakdown]) {
       const existing = map.get(item.id);
-      if (existing) existing.total = item.total;
-      else map.set(item.id, { id: item.id, name: item.name, color: item.color, total: item.total });
+      if (existing) existing.total = roundMoney(existing.total + item.total);
+      else
+        map.set(item.id, {
+          id: item.id,
+          label: getLabelDisplayByLang(item.name, item.urduName, language),
+          color: item.color,
+          total: item.total,
+        });
     }
     return Array.from(map.values());
-  }, [activeLabels, summary.labelBreakdown]);
+  }, [activeLabels, language, summary.inLabelBreakdown, summary.labelBreakdown]);
 
   const toggleLabel = (id: string) => {
     setSelectedLabelIds((prev) =>
@@ -113,7 +126,6 @@ export const HistoryView: React.FC = () => {
     );
   };
 
-  // Switch between monthly rollup (for Year / All Time) and daily list
   const useMonthlyGrouping =
     !onlyMismatches &&
     !drillMonth &&
@@ -125,13 +137,7 @@ export const HistoryView: React.FC = () => {
     if (!useMonthlyGrouping) return [];
     const grouped = new Map<
       string,
-      {
-        month: string;
-        days: number;
-        totalIn: number;
-        totalOut: number;
-        mismatches: number;
-      }
+      { month: string; days: number; totalIn: number; totalOut: number; mismatches: number }
     >();
     for (const day of summary.dailySnapshots) {
       const m = day.date.slice(0, 7);
@@ -178,32 +184,43 @@ export const HistoryView: React.FC = () => {
   const mismatchCount = summary.mismatchDates.length;
 
   return (
-    <div className="space-y-4 px-4 pb-36 pt-3 safe-top">
+    <div className="space-y-3.5 px-4 pb-28 pt-3 safe-top">
       {/* Header */}
-      <header className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">History &amp; Records</h1>
-          <p className="text-xs font-medium text-slate-500">{activeRangeLabel}</p>
+      <header className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900">{t.historyTitle}</h1>
+          <p className="truncate text-xs font-medium text-slate-500">{activeRangeLabel}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => exportTransactionsCsv(summary.entries, `${effectiveRange.start}-to-${effectiveRange.end}`)}
-          disabled={summary.entries.length === 0}
-          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-bold text-slate-700 shadow-card ring-1 ring-slate-200 transition-colors hover:bg-slate-50 disabled:opacity-40"
-        >
-          <Download className="h-3.5 w-3.5" />
-          CSV
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => openRangeReport(effectiveRange.start, effectiveRange.end, walletFilter)}
+            className="inline-flex h-9 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+            title={t.sendReport}
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            <span>{t.whatsappReport}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => exportTransactionsCsv(summary.entries, `${effectiveRange.start}-to-${effectiveRange.end}`)}
+            disabled={summary.entries.length === 0}
+            className="inline-flex h-9 items-center gap-1 rounded-xl bg-white px-2.5 text-xs font-bold text-slate-700 surface-card ring-1 ring-slate-200 hover:bg-slate-50 disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5" />
+            CSV
+          </button>
+        </div>
       </header>
 
-      {/* Date Mode Segmented Switcher */}
-      <div className="space-y-2.5 rounded-2xl bg-white p-3 shadow-card ring-1 ring-slate-100">
+      {/* Date & Wallet Filter Card */}
+      <div className="space-y-2.5 rounded-2xl surface-card p-3 ring-1 ring-slate-100">
         <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
           {(
             [
-              { id: 'preset' as const, label: 'Quick' },
-              { id: 'single' as const, label: 'Exact Day' },
-              { id: 'range' as const, label: 'Custom Range' },
+              { id: 'preset' as const, label: t.quick },
+              { id: 'single' as const, label: t.exactDay },
+              { id: 'range' as const, label: t.customRange },
             ]
           ).map((mode) => (
             <button
@@ -214,7 +231,7 @@ export const HistoryView: React.FC = () => {
                 setDrillMonth(null);
                 setOnlyMismatches(false);
               }}
-              className={`h-8 rounded-lg text-xs font-semibold transition-all ${
+              className={`h-8 rounded-lg text-xs font-bold transition-all ${
                 dateMode === mode.id
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-500 hover:text-slate-800'
@@ -227,7 +244,7 @@ export const HistoryView: React.FC = () => {
 
         {dateMode === 'preset' && (
           <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-            {PRESETS.map((p) => (
+            {presets.map((p) => (
               <button
                 key={p.id}
                 type="button"
@@ -254,9 +271,7 @@ export const HistoryView: React.FC = () => {
             <input
               type="date"
               value={singleDate}
-              onChange={(e) => {
-                if (e.target.value) setSingleDate(e.target.value);
-              }}
+              onChange={(e) => e.target.value && setSingleDate(e.target.value)}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
             />
           </div>
@@ -266,7 +281,7 @@ export const HistoryView: React.FC = () => {
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Start Date
+                {t.startDate}
               </label>
               <input
                 type="date"
@@ -277,7 +292,7 @@ export const HistoryView: React.FC = () => {
             </div>
             <div>
               <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                End Date
+                {t.endDate}
               </label>
               <input
                 type="date"
@@ -289,21 +304,20 @@ export const HistoryView: React.FC = () => {
           </div>
         )}
 
-        {/* Wallet Filter */}
-        <div className="flex items-center gap-1.5 border-t border-slate-100 pt-2.5">
+        <div className="flex items-center gap-1.5 border-t border-slate-100 pt-2">
           <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-slate-400" />
           {(
             [
-              { id: 'all' as const, label: 'All Wallets' },
-              { id: 'dakhal' as const, label: 'Dakhal Only' },
-              { id: 'account' as const, label: 'Account Only' },
+              { id: 'all' as const, label: t.allWallets },
+              { id: 'dakhal' as const, label: t.dakhalOnly },
+              { id: 'account' as const, label: t.accountOnly },
             ]
           ).map((w) => (
             <button
               key={w.id}
               type="button"
               onClick={() => setWalletFilter(w.id)}
-              className={`h-7 flex-1 rounded-lg text-[11px] font-semibold transition-colors ${
+              className={`h-7 flex-1 rounded-lg text-[11.5px] font-bold transition-colors ${
                 walletFilter === w.id
                   ? 'bg-slate-900 text-white'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -315,20 +329,20 @@ export const HistoryView: React.FC = () => {
         </div>
       </div>
 
-      {/* Label Filter Strip (multi-select) */}
+      {/* Label Filter Strip */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Filter Outflows by Label
+            {t.filterByLabel}
           </span>
           {selectedLabelIds.length > 0 && (
             <button
               type="button"
               onClick={() => setSelectedLabelIds([])}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-slate-900"
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600"
             >
               <X className="h-3 w-3" />
-              Clear ({selectedLabelIds.length})
+              {t.clear} ({selectedLabelIds.length})
             </button>
           )}
         </div>
@@ -356,7 +370,7 @@ export const HistoryView: React.FC = () => {
                 ) : (
                   <span className="h-2 w-2 rounded-full" style={{ backgroundColor: lbl.color }} />
                 )}
-                <span>{lbl.name}</span>
+                <span className="whitespace-nowrap">{lbl.label}</span>
                 {lbl.total > 0 && (
                   <span
                     className={`text-[10px] font-bold tabular-nums ${
@@ -372,15 +386,17 @@ export const HistoryView: React.FC = () => {
         </div>
       </div>
 
-      {/* === Range Summary Card === */}
-      <section className="rounded-[24px] bg-slate-900 p-4 text-white shadow-card">
-        <div className="grid grid-cols-2 gap-3">
+      {/* Range Summary Card */}
+      <section className="rounded-[24px] surface-hero p-4 text-white">
+        <div className="grid grid-cols-2 gap-2.5">
           <div className="rounded-2xl bg-white/[0.08] p-3 ring-1 ring-white/10">
             <p className="flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
               <ArrowDownLeft className="h-3.5 w-3.5" />
-              Total Money In
+              {t.totalMoneyIn}
             </p>
-            <p className="mt-1 whitespace-nowrap text-xl font-bold tabular-nums">{formatPKR(summary.totalIn)}</p>
+            <p className="mt-1 whitespace-nowrap text-xl font-bold tabular-nums">
+              {formatPKR(summary.totalIn)}
+            </p>
             <p className="mt-1 flex flex-wrap gap-x-1.5 text-[10.5px] text-slate-300/90 tabular-nums">
               {walletFilter === 'all' ? (
                 <>
@@ -388,9 +404,9 @@ export const HistoryView: React.FC = () => {
                   <span className="whitespace-nowrap">· A: {formatPKR(summary.accountIn)}</span>
                 </>
               ) : walletFilter === 'dakhal' ? (
-                <span className="whitespace-nowrap">Dakhal: {formatPKR(summary.dakhalIn)}</span>
+                <span className="whitespace-nowrap">{t.dakhal}: {formatPKR(summary.dakhalIn)}</span>
               ) : (
-                <span className="whitespace-nowrap">Account: {formatPKR(summary.accountIn)}</span>
+                <span className="whitespace-nowrap">{t.account}: {formatPKR(summary.accountIn)}</span>
               )}
             </p>
           </div>
@@ -398,9 +414,11 @@ export const HistoryView: React.FC = () => {
           <div className="rounded-2xl bg-white/[0.08] p-3 ring-1 ring-white/10">
             <p className="flex items-center gap-1 text-[11px] font-semibold text-red-300">
               <ArrowUpRight className="h-3.5 w-3.5" />
-              Total Money Out
+              {t.totalMoneyOut}
             </p>
-            <p className="mt-1 whitespace-nowrap text-xl font-bold tabular-nums">{formatPKR(summary.totalOut)}</p>
+            <p className="mt-1 whitespace-nowrap text-xl font-bold tabular-nums">
+              {formatPKR(summary.totalOut)}
+            </p>
             <p className="mt-1 flex flex-wrap gap-x-1.5 text-[10.5px] text-slate-300/90 tabular-nums">
               {walletFilter === 'all' ? (
                 <>
@@ -408,16 +426,16 @@ export const HistoryView: React.FC = () => {
                   <span className="whitespace-nowrap">· A: {formatPKR(summary.accountOut)}</span>
                 </>
               ) : walletFilter === 'dakhal' ? (
-                <span className="whitespace-nowrap">Dakhal: {formatPKR(summary.dakhalOut)}</span>
+                <span className="whitespace-nowrap">{t.dakhal}: {formatPKR(summary.dakhalOut)}</span>
               ) : (
-                <span className="whitespace-nowrap">Account: {formatPKR(summary.accountOut)}</span>
+                <span className="whitespace-nowrap">{t.account}: {formatPKR(summary.accountOut)}</span>
               )}
             </p>
           </div>
         </div>
 
-        <div className="mt-3 flex items-center justify-between rounded-xl bg-white/[0.06] px-3.5 py-2.5 ring-1 ring-white/10">
-          <span className="text-xs font-semibold text-slate-300">Net Change (In − Out)</span>
+        <div className="mt-2.5 flex items-center justify-between rounded-xl bg-white/[0.06] px-3.5 py-2 ring-1 ring-white/10">
+          <span className="text-xs font-semibold text-slate-300">{t.netChange}</span>
           <span
             className={`text-base font-bold tabular-nums ${
               summary.netChange > 0
@@ -431,15 +449,14 @@ export const HistoryView: React.FC = () => {
           </span>
         </div>
 
-        {/* Highlighted label total inside summary card */}
         {selectedLabelIds.length > 0 && (
-          <div className="mt-3 rounded-2xl bg-white p-3 text-slate-900 animate-pop-in">
+          <div className="mt-2.5 rounded-2xl bg-white p-3 text-slate-900 animate-pop-in">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Label Highlight Total ({selectedLabelIds.length})
+                {t.labelHighlightTotal} ({selectedLabelIds.length})
               </span>
               <span className="text-[11px] font-semibold text-slate-400">
-                {summary.selectedLabelCount} {summary.selectedLabelCount === 1 ? 'entry' : 'entries'}
+                {summary.selectedLabelCount} {summary.selectedLabelCount === 1 ? 'entry' : t.entriesLabel}
               </span>
             </div>
             <p className="mt-0.5 text-2xl font-bold text-red-600 tabular-nums">
@@ -455,7 +472,7 @@ export const HistoryView: React.FC = () => {
                       className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold tabular-nums"
                       style={{ backgroundColor: hexToRgba(b.color, 0.12), color: b.color }}
                     >
-                      {b.name}: {formatPKR(b.total)}
+                      {getLabelDisplayByLang(b.name, b.urduName, language)}: {formatPKR(b.total)}
                     </span>
                   ))}
               </div>
@@ -463,8 +480,7 @@ export const HistoryView: React.FC = () => {
           </div>
         )}
 
-        {/* Closing mismatch counter */}
-        <div className="mt-3 flex items-center justify-between text-xs">
+        <div className="mt-2.5 flex items-center justify-between text-xs">
           {mismatchCount > 0 ? (
             <button
               type="button"
@@ -480,21 +496,20 @@ export const HistoryView: React.FC = () => {
               }`}
             >
               <AlertTriangle className="h-3.5 w-3.5" />
-              {mismatchCount} {mismatchCount === 1 ? 'day' : 'days'} with closing mismatch
-              {onlyMismatches ? ' (filtered)' : ''}
+              {mismatchCount} {t.mismatchDays}
             </button>
           ) : (
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-slate-400">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-slate-300">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-              0 closing mismatches in range
+              {t.noMismatches}
             </span>
           )}
         </div>
       </section>
 
-      {/* View Switcher: Daily/Monthly Breakdown vs Entries */}
+      {/* Switcher: Days vs Entries */}
       <div className="flex items-center justify-between">
-        <div className="inline-flex rounded-xl bg-white p-1 shadow-card ring-1 ring-slate-200/70">
+        <div className="inline-flex rounded-xl bg-white p-1 surface-card ring-1 ring-slate-200/70">
           <button
             type="button"
             onClick={() => setSubView('summary')}
@@ -502,7 +517,7 @@ export const HistoryView: React.FC = () => {
               subView === 'summary' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-900'
             }`}
           >
-            Daily Audit ({visibleDays.length})
+            {t.dailyAudit} ({visibleDays.length})
           </button>
           <button
             type="button"
@@ -511,7 +526,7 @@ export const HistoryView: React.FC = () => {
               subView === 'entries' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-900'
             }`}
           >
-            Entries ({summary.entries.length})
+            {t.entriesTab} ({summary.entries.length})
           </button>
         </div>
 
@@ -521,12 +536,12 @@ export const HistoryView: React.FC = () => {
             onClick={() => setDrillMonth(null)}
             className="text-xs font-bold text-slate-600 underline underline-offset-2"
           >
-            ← All Months
+            ← {t.allMonths}
           </button>
         )}
       </div>
 
-      {/* Breakdown List OR Entries List */}
+      {/* Breakdown / Entries */}
       {subView === 'summary' ? (
         useMonthlyGrouping ? (
           <div className="space-y-2">
@@ -535,15 +550,15 @@ export const HistoryView: React.FC = () => {
                 key={m.month}
                 type="button"
                 onClick={() => setDrillMonth(m.month)}
-                className="flex w-full items-center justify-between rounded-2xl bg-white px-4 py-3.5 text-left shadow-card ring-1 ring-slate-100 hover:ring-slate-300"
+                className="flex w-full items-center justify-between rounded-2xl surface-card px-4 py-3.5 text-left ring-1 ring-slate-100 hover:ring-slate-300"
               >
                 <div>
                   <p className="text-sm font-bold text-slate-900">{formatMonthLabel(m.month)}</p>
                   <p className="mt-0.5 text-[11px] font-medium text-slate-400">
-                    {m.days} active {m.days === 1 ? 'day' : 'days'}
+                    {m.days} {t.dailyAudit.toLowerCase()}
                     {m.mismatches > 0 && (
                       <span className="ml-1.5 font-semibold text-amber-600">
-                        · {m.mismatches} mismatch{m.mismatches > 1 ? 'es' : ''}
+                        · {m.mismatches} {t.mismatch.toLowerCase()}
                       </span>
                     )}
                   </p>
@@ -559,9 +574,9 @@ export const HistoryView: React.FC = () => {
             ))}
           </div>
         ) : visibleDays.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 px-5 py-8 text-center">
-            <p className="text-sm font-semibold text-slate-700">No records in this range</p>
-            <p className="mt-1 text-xs text-slate-400">Try a different preset or clear filters.</p>
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 px-5 py-7 text-center">
+            <p className="text-sm font-bold text-slate-700">{t.noRecordsRange}</p>
+            <p className="mt-1 text-xs text-slate-400">{t.noRecordsHint}</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -580,10 +595,7 @@ export const HistoryView: React.FC = () => {
                     : day.totalWentOut;
 
               return (
-                <div
-                  key={day.date}
-                  className="rounded-2xl bg-white p-3.5 shadow-card ring-1 ring-slate-100"
-                >
+                <div key={day.date} className="rounded-2xl surface-card p-3.5 ring-1 ring-slate-100">
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
@@ -611,28 +623,28 @@ export const HistoryView: React.FC = () => {
                     >
                       {day.isClosed ? <Lock className="h-2.5 w-2.5" /> : null}
                       {!day.isClosed
-                        ? 'Open'
+                        ? t.open
                         : day.mismatchStatus === 'matched'
-                          ? 'Matched'
+                          ? t.matched
                           : day.mismatchStatus === 'over'
-                            ? 'Over'
+                            ? t.over
                             : day.mismatchStatus === 'short'
-                              ? 'Short'
-                              : 'Mismatch'}
+                              ? t.short
+                              : t.mismatch}
                     </button>
                   </div>
 
                   <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-slate-100 pt-2.5 tabular-nums">
                     <div>
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">In</p>
+                      <p className="text-[10px] font-semibold uppercase text-slate-400">{t.moneyIn}</p>
                       <p className="text-xs font-bold text-emerald-600">+{formatPKR(dayIn)}</p>
                     </div>
                     <div>
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Out</p>
+                      <p className="text-[10px] font-semibold uppercase text-slate-400">{t.moneyOut}</p>
                       <p className="text-xs font-bold text-red-600">-{formatPKR(dayOut)}</p>
                     </div>
                     <div className="text-right">
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Closing</p>
+                      <p className="text-[10px] font-semibold uppercase text-slate-400">{t.closingCol}</p>
                       <p className="text-xs font-bold text-slate-900">
                         {formatPKR(
                           walletFilter === 'dakhal'
@@ -652,13 +664,9 @@ export const HistoryView: React.FC = () => {
           </div>
         )
       ) : summary.entries.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 px-5 py-8 text-center">
-          <p className="text-sm font-semibold text-slate-700">No matching entries</p>
-          <p className="mt-1 text-xs text-slate-400">
-            {selectedLabelIds.length > 0
-              ? 'No outflows match the selected label(s) in this range.'
-              : 'Adjust your date or wallet filters to see entries.'}
-          </p>
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 px-5 py-7 text-center">
+          <p className="text-sm font-bold text-slate-700">{t.noMatchingEntries}</p>
+          <p className="mt-1 text-xs text-slate-400">{t.noRecordsHint}</p>
         </div>
       ) : (
         <div className="space-y-2">

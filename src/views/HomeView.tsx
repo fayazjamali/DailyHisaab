@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Lock,
+  MessageCircle,
   Settings2,
   Smartphone,
   Wallet,
@@ -28,9 +29,13 @@ import {
   getTodayISO,
   hexToRgba,
 } from '../utils/format';
+import { getLabelDisplayByLang } from '../utils/i18n';
 
 export const HomeView: React.FC = () => {
   const {
+    language,
+    setLanguage,
+    t,
     selectedDate,
     setSelectedDate,
     getDaySnapshot,
@@ -42,6 +47,7 @@ export const HomeView: React.FC = () => {
     confirmOpening,
     openSettingsLabels,
     jumpToCloseDate,
+    openDayReport,
   } = useHisaab();
 
   const [highlightedLabelId, setHighlightedLabelId] = useState<string | null>(null);
@@ -50,55 +56,74 @@ export const HomeView: React.FC = () => {
   const isToday = selectedDate === todayISO;
   const snap = getDaySnapshot(selectedDate);
 
-  // Build label chip options for the active day (all active labels + any historical/uncategorized used today)
   const labelChips = useMemo(() => {
-    const outTotals = new Map<string, { total: number; count: number; name: string; color: string }>();
+    const statsMap = new Map<
+      string,
+      { total: number; count: number; name: string; urduName?: string; color: string; direction: 'in' | 'out' | 'both' }
+    >();
     for (const e of snap.entries) {
-      if (e.type !== 'out') continue;
+      if (e.type === 'transfer') continue;
+      if (e.type === 'in' && !e.labelId && !e.labelSnapshot) continue;
       const info = getEntryDisplayLabel(e, labelsMap);
-      const prev = outTotals.get(info.id);
+      const prev = statsMap.get(info.id);
       if (prev) {
         prev.total = roundMoney(prev.total + e.amount);
         prev.count += 1;
+        if (prev.direction !== e.type) prev.direction = 'both';
       } else {
-        outTotals.set(info.id, {
+        statsMap.set(info.id, {
           total: roundMoney(e.amount),
           count: 1,
           name: info.name,
+          urduName: info.urduName,
           color: info.color,
+          direction: e.type,
         });
       }
     }
 
-    const list: Array<{ id: string; name: string; color: string; total: number; count: number }> = [];
+    const list: Array<{
+      id: string;
+      label: string;
+      color: string;
+      total: number;
+      count: number;
+      direction: 'in' | 'out' | 'both';
+    }> = [];
     const seen = new Set<string>();
 
     for (const lbl of activeLabels) {
-      const stats = outTotals.get(lbl.id);
+      const stats = statsMap.get(lbl.id);
       list.push({
         id: lbl.id,
-        name: lbl.name,
+        label: getLabelDisplayByLang(lbl.name, lbl.urduName, language),
         color: lbl.color,
         total: stats?.total ?? 0,
         count: stats?.count ?? 0,
+        direction: stats?.direction ?? lbl.kind ?? 'out',
       });
       seen.add(lbl.id);
     }
 
-    // Add any archived/deleted/uncategorized labels that appear in today's out entries
-    for (const [id, stats] of outTotals.entries()) {
+    for (const [id, stats] of statsMap.entries()) {
       if (seen.has(id)) continue;
       list.push({
         id,
-        name: id === UNCATEGORIZED_LABEL_ID ? UNCATEGORIZED_LABEL_NAME : stats.name,
+        label:
+          id === UNCATEGORIZED_LABEL_ID
+            ? language === 'ur_roman'
+              ? 'Bina Label'
+              : UNCATEGORIZED_LABEL_NAME
+            : getLabelDisplayByLang(stats.name, stats.urduName, language),
         color: id === UNCATEGORIZED_LABEL_ID ? UNCATEGORIZED_COLOR : stats.color,
         total: stats.total,
         count: stats.count,
+        direction: stats.direction,
       });
     }
 
     return list;
-  }, [activeLabels, labelsMap, snap.entries]);
+  }, [activeLabels, labelsMap, language, snap.entries]);
 
   const highlightedChip = useMemo(
     () => labelChips.find((c) => c.id === highlightedLabelId) ?? null,
@@ -108,24 +133,21 @@ export const HomeView: React.FC = () => {
   const displayedEntries = useMemo(() => {
     if (!highlightedLabelId) return snap.entries;
     return snap.entries.filter((e) => {
-      if (e.type !== 'out') return false;
+      if (e.type === 'transfer') return false;
+      if (e.type === 'in' && !e.labelId && !e.labelSnapshot) return false;
       return getEntryDisplayLabel(e, labelsMap).id === highlightedLabelId;
     });
   }, [highlightedLabelId, labelsMap, snap.entries]);
 
-  const handleToggleLabel = (id: string) => {
-    setHighlightedLabelId((prev) => (prev === id ? null : id));
-  };
-
   const totalTransfers = roundMoney(snap.transferDakhalToAccount + snap.transferAccountToDakhal);
 
   return (
-    <div className="space-y-4 px-4 pb-36 pt-3 safe-top">
-      {/* Top App Header + Date Switcher */}
+    <div className="space-y-3.5 px-4 pb-28 pt-3 safe-top">
+      {/* Clean Top Bar: Brand + Language Toggle + Date Switcher */}
       <header className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 shadow-sm">
-            <svg viewBox="0 0 64 64" className="h-6 w-6" aria-hidden="true">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-900 shadow-sm">
+            <svg viewBox="0 0 64 64" className="h-5 w-5" aria-hidden="true">
               <rect x="8" y="12" width="48" height="18" rx="5" fill="#10B981" />
               <rect x="8" y="34" width="48" height="18" rx="5" fill="#3B82F6" />
               <rect x="22" y="19" width="20" height="4" rx="2" fill="#FFFFFF" />
@@ -133,59 +155,43 @@ export const HomeView: React.FC = () => {
               <rect x="24" y="41" width="22" height="4" rx="2" fill="#FFFFFF" />
             </svg>
           </div>
-          <div>
-            <h1 className="text-[17px] font-bold leading-tight tracking-tight text-slate-900">
-              DailyHisaab
+          <div className="min-w-0">
+            <h1 className="truncate text-[16px] font-bold leading-tight text-slate-900">
+              {t.appName}
             </h1>
             <button
               type="button"
-              onClick={() => jumpToCloseDate(selectedDate)}
-              className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold"
+              onClick={() => setLanguage(language === 'en' ? 'ur_roman' : 'en')}
+              className="mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-700 hover:text-emerald-800"
             >
-              {snap.isClosed ? (
-                <span
-                  className={`inline-flex items-center gap-1 ${
-                    snap.hasPostCloseChange
-                      ? 'text-amber-600'
-                      : snap.mismatchStatus === 'matched'
-                        ? 'text-emerald-600'
-                        : 'text-red-600'
-                  }`}
-                >
-                  <Lock className="h-3 w-3" />
-                  {snap.hasPostCloseChange
-                    ? 'Closed · Edited'
-                    : snap.mismatchStatus === 'matched'
-                      ? 'Closed · Matched'
-                      : 'Closed · Mismatch'}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-slate-400">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  Open Day · Offline
-                </span>
-              )}
+              <span>{language === 'en' ? 'EN · Roman Urdu' : 'Roman Urdu · EN'}</span>
             </button>
           </div>
         </div>
 
-        {/* Date Controls */}
-        <div className="flex items-center gap-1 rounded-full bg-white p-1 shadow-card ring-1 ring-slate-200/70">
+        {/* Date Switcher Pill */}
+        <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-white p-1 surface-card ring-1 ring-slate-200/70">
           <button
             type="button"
             onClick={() => {
               setSelectedDate(addDays(selectedDate, -1));
               setHighlightedLabelId(null);
             }}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100"
             aria-label="Previous day"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
 
-          <label className="relative flex cursor-pointer items-center gap-1 px-1.5 text-xs font-bold text-slate-800">
-            <Calendar className="h-3.5 w-3.5 text-slate-400" />
-            <span>{formatDisplayDate(selectedDate, { short: true })}</span>
+          <label className="relative flex cursor-pointer items-center gap-1 px-1 text-[11.5px] font-bold text-slate-800 whitespace-nowrap">
+            <Calendar className="h-3 w-3 text-slate-400" />
+            <span>
+              {isToday
+                ? t.today
+                : selectedDate === addDays(todayISO, -1)
+                  ? t.yesterday
+                  : formatDisplayDate(selectedDate, { short: true, relative: false })}
+            </span>
             <input
               type="date"
               value={selectedDate}
@@ -196,7 +202,7 @@ export const HomeView: React.FC = () => {
                 }
               }}
               className="sr-only"
-              aria-label="Pick date"
+              aria-label={t.date}
             />
           </label>
 
@@ -207,7 +213,7 @@ export const HomeView: React.FC = () => {
               setHighlightedLabelId(null);
             }}
             disabled={isToday}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 disabled:opacity-30"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 disabled:opacity-30"
             aria-label="Next day"
           >
             <ChevronRight className="h-4 w-4" />
@@ -215,11 +221,11 @@ export const HomeView: React.FC = () => {
         </div>
       </header>
 
-      {/* Jump back to Today pill when viewing another day */}
+      {/* Back to Today banner if browsing past day */}
       {!isToday && (
-        <div className="flex items-center justify-between rounded-xl bg-slate-900/5 px-3 py-2 text-xs">
+        <div className="flex items-center justify-between rounded-xl bg-slate-900/5 px-3 py-1.5 text-xs">
           <span className="font-medium text-slate-600">
-            Viewing <strong className="text-slate-900">{formatDisplayDate(selectedDate)}</strong>
+            {formatDisplayDate(selectedDate)}
           </span>
           <button
             type="button"
@@ -229,205 +235,249 @@ export const HomeView: React.FC = () => {
             }}
             className="font-bold text-slate-900 underline underline-offset-2"
           >
-            Back to Today
+            {t.backToToday}
           </button>
         </div>
       )}
 
-      {/* Morning Opening Confirmation Prompt (compact & non-blocking) */}
+      {/* === Hero Balance Card (Spatial Elevated) === */}
+      <section className="rounded-[24px] surface-hero p-4 text-white">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+            <Wallet className="h-3.5 w-3.5 text-emerald-400" />
+            {t.totalBalance}
+          </span>
+          <button
+            type="button"
+            onClick={() => jumpToCloseDate(selectedDate)}
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold transition-colors ${
+              snap.isClosed
+                ? snap.hasPostCloseChange
+                  ? 'bg-amber-400/20 text-amber-200 ring-1 ring-amber-300/40'
+                  : snap.mismatchStatus === 'matched'
+                    ? 'bg-emerald-400/20 text-emerald-200 ring-1 ring-emerald-300/40'
+                    : 'bg-red-400/20 text-red-200 ring-1 ring-red-300/40'
+                : 'bg-white/10 text-slate-200 hover:bg-white/15'
+            }`}
+          >
+            {snap.isClosed ? <Lock className="h-2.5 w-2.5" /> : <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+            {snap.isClosed
+              ? snap.hasPostCloseChange
+                ? t.dayClosedEdited
+                : snap.mismatchStatus === 'matched'
+                  ? t.dayClosedMatched
+                  : t.dayClosedMismatch
+              : t.dayOpenStatus}
+          </button>
+        </div>
+
+        <p className="mt-1.5 text-[32px] font-bold leading-none tracking-tight tabular-nums">
+          {formatPKR(snap.combinedAmount)}
+        </p>
+
+        <div className="mt-4 grid grid-cols-2 gap-2.5">
+          <div className="rounded-2xl bg-white/[0.08] px-3 py-2.5 ring-1 ring-white/10">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+              <Banknote className="h-3.5 w-3.5" />
+              {t.dakhalAmount}
+            </div>
+            <p className="mt-1 text-lg font-bold tracking-tight text-white tabular-nums whitespace-nowrap">
+              {formatPKR(snap.expectedDakhal)}
+            </p>
+            <p className="text-[10px] text-slate-300/80 tabular-nums">
+              {t.openingBalance}: {formatPKR(snap.opening.dakhal)}
+            </p>
+          </div>
+
+          <div className="rounded-2xl bg-white/[0.08] px-3 py-2.5 ring-1 ring-white/10">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-300">
+              <Smartphone className="h-3.5 w-3.5" />
+              {t.accountAmount}
+            </div>
+            <p className="mt-1 text-lg font-bold tracking-tight text-white tabular-nums whitespace-nowrap">
+              {formatPKR(snap.expectedAccount)}
+            </p>
+            <p className="text-[10px] text-slate-300/80 tabular-nums">
+              {t.openingBalance}: {formatPKR(snap.opening.account)}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* === 4 One-Tap Clear Action Buttons === */}
+      <section className="grid grid-cols-4 gap-2" aria-label="Quick Actions">
+        <button
+          type="button"
+          onClick={() => openNewEntryModal('in', selectedDate)}
+          className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-emerald-600 px-1 py-2.5 text-white shadow-sm transition-transform active:scale-95 hover:bg-emerald-700"
+        >
+          <ArrowDownLeft className="h-5 w-5 stroke-[2.4]" />
+          <span className="text-[11px] font-bold leading-tight whitespace-nowrap">{t.moneyIn}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openNewEntryModal('out', selectedDate)}
+          className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-red-600 px-1 py-2.5 text-white shadow-sm transition-transform active:scale-95 hover:bg-red-700"
+        >
+          <ArrowUpRight className="h-5 w-5 stroke-[2.4]" />
+          <span className="text-[11px] font-bold leading-tight whitespace-nowrap">{t.moneyOut}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openNewEntryModal('transfer', selectedDate)}
+          className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-blue-600 px-1 py-2.5 text-white shadow-sm transition-transform active:scale-95 hover:bg-blue-700"
+        >
+          <ArrowLeftRight className="h-5 w-5 stroke-[2.3]" />
+          <span className="text-[11px] font-bold leading-tight whitespace-nowrap">{t.transfer}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openDayReport(selectedDate)}
+          className="flex flex-col items-center justify-center gap-1 rounded-2xl border border-emerald-200 bg-emerald-50 px-1 py-2.5 text-emerald-800 shadow-sm transition-transform active:scale-95 hover:bg-emerald-100"
+        >
+          <MessageCircle className="h-5 w-5 stroke-[2.3]" />
+          <span className="text-[11px] font-bold leading-tight whitespace-nowrap">{t.whatsappReport}</span>
+        </button>
+      </section>
+
+      {/* === Morning Opening Confirmation Banner === */}
       {!snap.opening.confirmed && !snap.isClosed && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/90 px-3.5 py-3 shadow-card">
-          <div className="flex items-start justify-between gap-3">
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 surface-card">
+          <div className="space-y-2">
             <div className="min-w-0">
-              <p className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
-                <AlertCircle className="h-3.5 w-3.5 text-amber-600" />
-                {snap.opening.sourceType === 'verified_closing'
-                  ? `Carried from ${formatDisplayDate(snap.opening.sourceDate || '', { short: true })} closing`
-                  : snap.opening.sourceType === 'unclosed_carry'
-                    ? `Estimated from ${formatDisplayDate(snap.opening.sourceDate || '', { short: true })}`
-                    : 'Set morning opening balance'}
+              <p className="flex items-center gap-1.5 text-[11.5px] font-bold text-amber-900">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <span>
+                  {snap.opening.sourceType === 'initial'
+                    ? t.confirmOpeningInitial
+                    : t.confirmOpeningTitle}
+                </span>
               </p>
-              <p className="mt-1 text-xs font-medium text-amber-800/90 tabular-nums">
-                Dakhal: <strong>{formatPKR(snap.opening.dakhal)}</strong> · Account:{' '}
-                <strong>{formatPKR(snap.opening.account)}</strong>
+              <p className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] font-medium text-amber-800 tabular-nums">
+                <span className="whitespace-nowrap">
+                  {t.dakhal}: <strong>{formatPKR(snap.opening.dakhal)}</strong>
+                </span>
+                <span className="whitespace-nowrap">
+                  {t.account}: <strong>{formatPKR(snap.opening.account)}</strong>
+                </span>
               </p>
             </div>
-          </div>
-          <div className="mt-2.5 flex gap-2">
-            <button
-              type="button"
-              onClick={() => confirmOpening(selectedDate)}
-              className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-xl bg-amber-600 px-3 text-xs font-bold text-white hover:bg-amber-700"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Confirm As-Is
-            </button>
-            <button
-              type="button"
-              onClick={() => openOpeningAdjustModal(selectedDate)}
-              className="inline-flex h-8 flex-1 items-center justify-center rounded-xl border border-amber-300 bg-white px-3 text-xs font-bold text-amber-900 hover:bg-amber-100"
-            >
-              Adjust Opening
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => confirmOpening(selectedDate)}
+                className="inline-flex h-8 items-center justify-center gap-1 rounded-xl bg-amber-600 px-2.5 text-[11.5px] font-bold text-white"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {t.confirmAsIs}
+              </button>
+              <button
+                type="button"
+                onClick={() => openOpeningAdjustModal(selectedDate)}
+                className="inline-flex h-8 items-center justify-center rounded-xl border border-amber-300 bg-white px-2.5 text-[11.5px] font-bold text-amber-900"
+              >
+                {t.adjustOpening}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* === 6 Exact Live Metrics Snapshot === */}
-      <section className="space-y-2.5" aria-label="Live Snapshot">
-        {/* Metric 3: Combined Amount (Hero Card) */}
-        <div className="rounded-[24px] bg-slate-900 p-4 text-white shadow-card">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
-              <Wallet className="h-3.5 w-3.5 text-emerald-400" />
-              Combined Amount
-            </span>
-            <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[10.5px] font-semibold text-slate-300">
-              Dakhal + Account
-            </span>
-          </div>
-          <p className="mt-2 text-[32px] font-bold leading-none tracking-tight tabular-nums">
-            {formatPKR(snap.combinedAmount)}
+      {/* === Exact Daily Flow Stats (Got Dakhal, Got Account, Total Out) === */}
+      <section className="grid grid-cols-3 gap-2" aria-label="Today Summary">
+        <div className="rounded-2xl surface-card px-2.5 py-2.5 ring-1 ring-emerald-100">
+          <p className="text-[10px] font-semibold text-emerald-700 leading-tight">
+            {isToday ? t.dakhalGotToday : t.dakhalGotDay}
           </p>
-
-          {/* Metrics 1 & 2: Dakhal Amount & Account Amount */}
-          <div className="mt-4 grid grid-cols-2 gap-2.5">
-            <div className="rounded-2xl bg-white/[0.08] px-3.5 py-3 ring-1 ring-white/10">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
-                <Banknote className="h-3.5 w-3.5" />
-                Dakhal Amount
-              </div>
-              <p className="mt-1.5 text-lg font-bold tracking-tight text-white tabular-nums">
-                {formatPKR(snap.expectedDakhal)}
-              </p>
-              <p className="mt-0.5 text-[10.5px] text-slate-400 tabular-nums">
-                Open: {formatPKR(snap.opening.dakhal)}
-              </p>
-            </div>
-
-            <div className="rounded-2xl bg-white/[0.08] px-3.5 py-3 ring-1 ring-white/10">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-300">
-                <Smartphone className="h-3.5 w-3.5" />
-                Account Amount
-              </div>
-              <p className="mt-1.5 text-lg font-bold tracking-tight text-white tabular-nums">
-                {formatPKR(snap.expectedAccount)}
-              </p>
-              <p className="mt-0.5 text-[10.5px] text-slate-400 tabular-nums">
-                Open: {formatPKR(snap.opening.account)}
-              </p>
-            </div>
-          </div>
+          <p className="mt-1 whitespace-nowrap text-[14px] font-bold text-emerald-600 tabular-nums">
+            {formatPKR(snap.dakhalGotToday)}
+          </p>
         </div>
 
-        {/* Metric 4: Total Went Out Today */}
-        <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-red-100 bg-white px-4 py-3.5 shadow-card">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600">
-              <ArrowUpRight className="h-5 w-5 stroke-[2.3]" />
-            </div>
-            <div className="min-w-0">
-              <p className="whitespace-nowrap text-xs font-semibold text-slate-500">
-                Total Went Out {isToday ? 'Today' : 'Day'}
-              </p>
-              <p className="mt-0.5 flex flex-wrap gap-x-1.5 text-[11px] text-slate-400 tabular-nums">
-                <span className="whitespace-nowrap">D: {formatPKR(snap.dakhalOut)}</span>
-                <span className="whitespace-nowrap">· A: {formatPKR(snap.accountOut)}</span>
-              </p>
-            </div>
-          </div>
-          <p className="shrink-0 whitespace-nowrap text-lg font-bold text-red-600 tabular-nums">
+        <div className="rounded-2xl surface-card px-2.5 py-2.5 ring-1 ring-emerald-100">
+          <p className="text-[10px] font-semibold text-emerald-700 leading-tight">
+            {isToday ? t.accountGotToday : t.accountGotDay}
+          </p>
+          <p className="mt-1 whitespace-nowrap text-[14px] font-bold text-emerald-600 tabular-nums">
+            {formatPKR(snap.accountGotToday)}
+          </p>
+        </div>
+
+        <div className="rounded-2xl surface-card px-2.5 py-2.5 ring-1 ring-red-100">
+          <p className="text-[10px] font-semibold text-red-700 leading-tight">
+            {isToday ? t.wentOutToday : t.wentOutDay}
+          </p>
+          <p className="mt-1 whitespace-nowrap text-[14px] font-bold text-red-600 tabular-nums">
             {formatPKR(snap.totalWentOut)}
           </p>
         </div>
-
-        {/* Metrics 5 & 6: Dakhal Got Today & Account Got Today */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="rounded-2xl border border-emerald-100 bg-white px-3.5 py-3 shadow-card">
-            <div className="flex items-center gap-1 whitespace-nowrap text-[11px] font-semibold text-emerald-700">
-              <ArrowDownLeft className="h-3.5 w-3.5 shrink-0 stroke-[2.4]" />
-              <span>Dakhal Got {isToday ? 'Today' : 'Day'}</span>
-            </div>
-            <p className="mt-1.5 whitespace-nowrap text-lg font-bold text-emerald-600 tabular-nums">
-              {formatPKR(snap.dakhalGotToday)}
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-emerald-100 bg-white px-3.5 py-3 shadow-card">
-            <div className="flex items-center gap-1 whitespace-nowrap text-[11px] font-semibold text-emerald-700">
-              <ArrowDownLeft className="h-3.5 w-3.5 shrink-0 stroke-[2.4]" />
-              <span>Account Got {isToday ? 'Today' : 'Day'}</span>
-            </div>
-            <p className="mt-1.5 whitespace-nowrap text-lg font-bold text-emerald-600 tabular-nums">
-              {formatPKR(snap.accountGotToday)}
-            </p>
-          </div>
-        </div>
-
-        {/* Subtle internal transfer pill if any transfer happened */}
-        {totalTransfers > 0 && (
-          <div className="flex items-center justify-between rounded-xl bg-blue-50/80 px-3.5 py-2 text-xs text-blue-700 ring-1 ring-blue-100">
-            <span className="inline-flex items-center gap-1.5 font-semibold">
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              Internal Transfers
-            </span>
-            <span className="font-bold tabular-nums">
-              {snap.transferDakhalToAccount > 0 ? `D→A ${formatPKR(snap.transferDakhalToAccount)}` : ''}
-              {snap.transferDakhalToAccount > 0 && snap.transferAccountToDakhal > 0 ? ' · ' : ''}
-              {snap.transferAccountToDakhal > 0 ? `A→D ${formatPKR(snap.transferAccountToDakhal)}` : ''}
-            </span>
-          </div>
-        )}
       </section>
 
-      {/* === Prominent Label Highlight Strip === */}
-      <section className="space-y-2.5" aria-label="Label Highlight">
+      {totalTransfers > 0 && (
+        <div className="flex items-center justify-between rounded-xl bg-blue-50/80 px-3 py-1.5 text-[11px] text-blue-700 ring-1 ring-blue-100">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            {t.internalTransfers}
+          </span>
+          <span className="font-bold tabular-nums">
+            {snap.transferDakhalToAccount > 0 ? `D→A ${formatPKR(snap.transferDakhalToAccount)}` : ''}
+            {snap.transferDakhalToAccount > 0 && snap.transferAccountToDakhal > 0 ? ' · ' : ''}
+            {snap.transferAccountToDakhal > 0 ? `A→D ${formatPKR(snap.transferAccountToDakhal)}` : ''}
+          </span>
+        </div>
+      )}
+
+      {/* === Labels & Spending Highlight Strip === */}
+      <section className="space-y-2" aria-label="Labels">
         <div className="flex items-center justify-between">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            Label Highlight
+          <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            {t.labelsTitle}
           </h2>
           <button
             type="button"
             onClick={openSettingsLabels}
-            className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
+            className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
           >
             <Settings2 className="h-3 w-3" />
-            Manage
+            {t.manage}
           </button>
         </div>
 
-        <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
           {labelChips.map((chip) => {
             const active = highlightedLabelId === chip.id;
             return (
               <button
                 key={chip.id}
                 type="button"
-                onClick={() => handleToggleLabel(chip.id)}
-                className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full border px-3.5 text-[13px] font-semibold transition-all active:scale-95"
+                onClick={() => setHighlightedLabelId((prev) => (prev === chip.id ? null : chip.id))}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-semibold transition-all active:scale-95"
                 style={
                   active
                     ? {
                         backgroundColor: chip.color,
                         borderColor: chip.color,
                         color: '#FFFFFF',
-                        boxShadow: `0 4px 12px ${hexToRgba(chip.color, 0.35)}`,
+                        boxShadow: `0 4px 12px ${hexToRgba(chip.color, 0.3)}`,
                       }
                     : {
                         backgroundColor: '#FFFFFF',
-                        borderColor: chip.total > 0 ? hexToRgba(chip.color, 0.35) : '#E2E8F0',
+                        borderColor: chip.total > 0 ? hexToRgba(chip.color, 0.38) : '#E2E8F0',
                         color: chip.total > 0 ? '#0F172A' : '#64748B',
                       }
                 }
               >
                 <span
-                  className="h-2.5 w-2.5 rounded-full"
+                  className="h-2 w-2 rounded-full"
                   style={{ backgroundColor: active ? '#FFFFFF' : chip.color }}
                 />
-                <span>{chip.name}</span>
+                <span className="whitespace-nowrap">{chip.label}</span>
                 {chip.total > 0 && (
                   <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums ${
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
                       active ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-600'
                     }`}
                   >
@@ -439,97 +489,69 @@ export const HomeView: React.FC = () => {
           })}
         </div>
 
-        {/* Highlighted label total callout */}
         {highlightedChip && (
           <div
-            className="flex items-center justify-between rounded-2xl px-4 py-3.5 text-white shadow-card animate-pop-in"
+            className="flex items-center justify-between rounded-2xl px-4 py-3 text-white shadow-sm animate-pop-in"
             style={{ backgroundColor: highlightedChip.color }}
           >
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-white/80">
-                Total Gone · {highlightedChip.name}
+              <p className="text-[10.5px] font-bold uppercase tracking-wider text-white/80">
+                {highlightedChip.direction === 'in'
+                  ? language === 'ur_roman'
+                    ? 'Kul Aaya'
+                    : 'Total Received'
+                  : t.totalGone}{' '}
+                · {highlightedChip.label}
               </p>
               <p className="mt-0.5 text-2xl font-bold tabular-nums">
                 {formatPKR(highlightedChip.total)}
               </p>
-              <p className="mt-0.5 text-[11px] font-medium text-white/85">
-                {highlightedChip.count} {highlightedChip.count === 1 ? 'entry' : 'entries'}
-                {snap.totalWentOut > 0
-                  ? ` · ${Math.round((highlightedChip.total / snap.totalWentOut) * 100)}% of outflow`
+              <p className="text-[11px] font-medium text-white/85">
+                {highlightedChip.count} {highlightedChip.count === 1 ? 'entry' : t.entriesLabel}
+                {highlightedChip.direction === 'out' && snap.totalWentOut > 0
+                  ? ` · ${Math.round((highlightedChip.total / snap.totalWentOut) * 100)}% ${t.ofOutflow}`
                   : ''}
               </p>
             </div>
             <button
               type="button"
               onClick={() => setHighlightedLabelId(null)}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-white hover:bg-white/30"
-              aria-label="Clear label highlight"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20 text-white hover:bg-white/30"
+              aria-label={t.clear}
             >
-              <X className="h-[18px] w-[18px]" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         )}
       </section>
 
       {/* === Entries List === */}
-      <section className="space-y-2.5" aria-label="Entries">
+      <section className="space-y-2" aria-label="Entries">
         <div className="flex items-center justify-between">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
             {highlightedChip
-              ? `${highlightedChip.name} Entries (${displayedEntries.length})`
-              : `${isToday ? "Today's" : formatDisplayDate(selectedDate, { short: true })} Entries (${displayedEntries.length})`}
+              ? `${highlightedChip.label} (${displayedEntries.length})`
+              : `${isToday ? t.todayEntries : t.dayEntries} (${displayedEntries.length})`}
           </h2>
           {!highlightedChip && snap.entries.length > 0 && (
             <button
               type="button"
               onClick={() => jumpToCloseDate(selectedDate)}
-              className="text-[11.5px] font-semibold text-slate-600 hover:text-slate-900"
+              className="text-[11.5px] font-bold text-slate-600 hover:text-slate-900"
             >
-              {snap.isClosed ? 'View Closing →' : 'Close Day →'}
+              {snap.isClosed ? t.viewClosingLink : t.closeDayLink}
             </button>
           )}
         </div>
 
         {displayedEntries.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 px-5 py-8 text-center">
-            <p className="text-sm font-semibold text-slate-700">
-              {highlightedChip
-                ? `No "${highlightedChip.name}" outflows recorded`
-                : `No entries yet for ${formatDisplayDate(selectedDate, { short: true })}`}
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 px-5 py-7 text-center">
+            <p className="text-sm font-bold text-slate-700">
+              {highlightedChip ? t.noLabelEntries : t.noEntriesYet}
             </p>
             <p className="mt-1 text-xs text-slate-400">
-              {highlightedChip
-                ? 'Tap the label again to view all entries.'
-                : 'Tap a quick action below or use + Add Entry.'}
+              {highlightedChip ? t.tapAgainToClear : t.noEntriesHint}
             </p>
-            {!highlightedChip && (
-              <div className="mt-4 flex justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => openNewEntryModal('in', selectedDate)}
-                  className="inline-flex h-9 items-center gap-1 rounded-xl bg-emerald-50 px-3.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100"
-                >
-                  <ArrowDownLeft className="h-3.5 w-3.5" />
-                  Money In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openNewEntryModal('out', selectedDate)}
-                  className="inline-flex h-9 items-center gap-1 rounded-xl bg-red-50 px-3.5 text-xs font-bold text-red-700 ring-1 ring-red-200 hover:bg-red-100"
-                >
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                  Money Out
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openNewEntryModal('transfer', selectedDate)}
-                  className="inline-flex h-9 items-center gap-1 rounded-xl bg-blue-50 px-3.5 text-xs font-bold text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100"
-                >
-                  <ArrowLeftRight className="h-3.5 w-3.5" />
-                  Transfer
-                </button>
-              </div>
-            )}
           </div>
         ) : (
           <div className="space-y-2">

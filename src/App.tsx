@@ -5,6 +5,8 @@ import { SplashScreen } from './components/SplashScreen';
 import { BottomNav } from './components/BottomNav';
 import { EntryModal } from './components/EntryModal';
 import { OpeningAdjustModal } from './components/OpeningAdjustModal';
+import { WhatsAppReportModal } from './components/WhatsAppReportModal';
+import { ExportReceiptModal } from './components/ExportReceiptModal';
 import { HomeView } from './views/HomeView';
 import { HistoryView } from './views/HistoryView';
 import { CloseDayView } from './views/CloseDayView';
@@ -15,7 +17,7 @@ const AppShell: React.FC = () => {
   const [minSplashDone, setMinSplashDone] = useState(false);
 
   useEffect(() => {
-    const t = setTimeout(() => setMinSplashDone(true), 650);
+    const t = setTimeout(() => setMinSplashDone(true), 550);
     return () => clearTimeout(t);
   }, []);
 
@@ -25,7 +27,7 @@ const AppShell: React.FC = () => {
     <>
       <SplashScreen visible={showSplash} />
 
-      <div className="mx-auto min-h-[100dvh] w-full max-w-[480px] bg-canvas shadow-none sm:my-0 sm:min-h-[100dvh] sm:border-x sm:border-slate-200/80 sm:shadow-xl">
+      <div className="mx-auto min-h-[100dvh] w-full max-w-[480px] bg-canvas sm:border-x sm:border-slate-200/80 sm:shadow-xl">
         <main>
           {activeTab === 'home' && <HomeView />}
           {activeTab === 'history' && <HistoryView />}
@@ -36,12 +38,14 @@ const AppShell: React.FC = () => {
         <BottomNav />
         <EntryModal />
         <OpeningAdjustModal />
+        <WhatsAppReportModal />
+        <ExportReceiptModal />
 
-        {/* Toast feedback (bottom snackbar style above nav) */}
+        {/* Clean Snackbar Toast above docked bottom bar */}
         {toast && (
-          <div className="fixed bottom-[126px] left-1/2 z-50 w-[calc(100%-32px)] max-w-[440px] -translate-x-1/2 animate-pop-in pointer-events-none">
+          <div className="fixed bottom-[82px] left-1/2 z-30 w-[calc(100%-32px)] max-w-[440px] -translate-x-1/2 animate-pop-in pointer-events-none">
             <div
-              className={`pointer-events-auto flex items-center justify-between gap-2 rounded-2xl px-4 py-3 text-xs font-semibold text-white shadow-lg ${
+              className={`pointer-events-auto flex items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-xs font-semibold text-white shadow-lg ${
                 toast.tone === 'danger'
                   ? 'bg-red-600'
                   : toast.tone === 'info'
@@ -61,7 +65,7 @@ const AppShell: React.FC = () => {
                 type="button"
                 onClick={dismissToast}
                 className="rounded-full p-0.5 text-white/70 hover:text-white"
-                aria-label="Dismiss notification"
+                aria-label="Dismiss"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
