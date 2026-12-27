@@ -1,5 +1,11 @@
 apply plugin: 'com.android.application'
 
+def keystorePath = System.getenv("KEYSTORE_PATH")
+def hasFixedKeystore = keystorePath && new File(keystorePath).exists() &&
+        System.getenv("KEYSTORE_PASSWORD") &&
+        System.getenv("KEY_ALIAS") &&
+        System.getenv("KEY_PASSWORD")
+
 android {
     namespace "com.fayazjamali.dailyhisaab"
     compileSdk rootProject.ext.compileSdkVersion
@@ -8,7 +14,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
-        versionName "1.0"
+        versionName "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +22,28 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasFixedKeystore) {
+            fixed {
+                storeFile file(keystorePath)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (hasFixedKeystore) {
+                signingConfig signingConfigs.fixed
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (hasFixedKeystore) {
+                signingConfig signingConfigs.fixed
+            }
         }
     }
 }

@@ -1,0 +1,8 @@
+{
+  "version": "1.0.0",
+  "notes": [
+    "Initial DailyHisaab release with live OTA update and rollback support.",
+    "Fast Dakhal & Account cashbook, Roman Urdu mode, and WhatsApp reports."
+  ],
+  "url": "https://github.com/fayazjamali/DailyHisaab/releases/download/v1.0.0/update.zip"
+}

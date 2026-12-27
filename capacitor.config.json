@@ -13,6 +13,7 @@
   "plugins": {
     "CapacitorUpdater": {
       "autoUpdate": false,
+      "autoDeletePrevious": false,
       "statsUrl": ""
     }
   }

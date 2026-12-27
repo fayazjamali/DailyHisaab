@@ -1,0 +1,93 @@
+name: OTA Web Update
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'version.json'
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-ota:
+    name: Build & Publish OTA Update Bundle
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Read version and release notes from version.json
+        id: meta
+        env:
+          REPO: ${{ github.repository }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const data = JSON.parse(fs.readFileSync("version.json", "utf8"));
+            const rawVer = (process.env.REF_TYPE === "tag" && process.env.REF_NAME)
+              ? process.env.REF_NAME.replace(/^v/i, "")
+              : String(data.version || "1.0.0").trim().replace(/^v/i, "");
+            const tag = `v${rawVer}`;
+            const url = `https://github.com/${process.env.REPO}/releases/download/${tag}/update.zip`;
+            const notes = Array.isArray(data.notes)
+              ? data.notes.map((n) => String(n).trim()).filter(Boolean)
+              : [];
+
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${rawVer}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `url=${url}\n`);
+
+            const releaseAsset = {
+              version: rawVer,
+              notes: notes.length > 0 ? notes : [`DailyHisaab update ${tag}`],
+              url,
+            };
+            fs.writeFileSync("release-version.json", JSON.stringify(releaseAsset, null, 2));
+
+            const body = releaseAsset.notes.map((n) => `- ${n}`).join("\n");
+            fs.writeFileSync("release-notes.md", body + "\n");
+          '
+
+      - name: Install dependencies and build web app
+        env:
+          VITE_APP_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Zip dist/ as update.zip
+        run: |
+          rm -f update.zip
+          (cd dist && zip -r ../update.zip .)
+          cp release-version.json version-release-asset.json
+          mv version-release-asset.json version.json
+          ls -lh update.zip version.json
+
+      - name: Create or update GitHub Release with update.zip
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: DailyHisaab ${{ steps.meta.outputs.tag }}
+          body_path: release-notes.md
+          make_latest: true
+          files: |
+            update.zip
+            version.json

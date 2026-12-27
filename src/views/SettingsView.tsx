@@ -14,6 +14,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Share2,
   ShieldCheck,
   Smartphone,
@@ -33,7 +34,12 @@ import {
   hexToRgba,
 } from '../utils/format';
 import { formatPhoneDisplay } from '../utils/whatsapp';
-import { getCurrentBundleVersion } from '../utils/updater';
+import {
+  BundleState,
+  UpdateService,
+  formatVersionTag,
+  getCurrentBundleVersion,
+} from '../utils/updater';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -105,10 +111,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetConfirmText, setResetConfirmText] = useState('');
 
+  // OTA Bundle & Rollback state
+  const [bundleState, setBundleState] = useState<BundleState>({
+    currentVersion: getCurrentBundleVersion(),
+    currentBundleId: 'builtin',
+    previousVersion: null,
+    previousBundleId: null,
+    canRollback: false,
+    isNative: false,
+  });
+  const [showRollbackModal, setShowRollbackModal] = useState(false);
+  const [rollingBack, setRollingBack] = useState(false);
+
   // PWA install prompt
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
   const [swReady, setSwReady] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void UpdateService.getBundleState().then((st) => {
+      if (active) setBundleState(st);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (labelManagerSignal > 0) {
@@ -835,7 +863,89 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {/* === 5. About === */}
+      {/* === 5. App Updates & Rollback (OTA Live Updates) === */}
+      <section className="space-y-3 rounded-[24px] surface-card p-4 ring-1 ring-slate-100">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <RefreshCw className="h-4 w-4 text-emerald-600" />
+            <h2 className="text-sm font-bold text-slate-900">
+              {isUrdu ? 'App Updates aur Rollback' : 'App Updates & Rollback'}
+            </h2>
+          </div>
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10.5px] font-bold text-slate-600">
+            {bundleState.currentBundleId === 'builtin'
+              ? isUrdu
+                ? 'Built-in APK'
+                : 'Built-in'
+              : 'OTA Live'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-50 p-3">
+          <div>
+            <p className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+              {isUrdu ? 'Active Version' : 'Current Version'}
+            </p>
+            <p className="mt-0.5 text-sm font-bold text-slate-900 tabular-nums">
+              {formatVersionTag(bundleState.currentVersion)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+              {isUrdu ? 'Pichla Version' : 'Previous Version'}
+            </p>
+            <p className="mt-0.5 text-sm font-bold text-slate-700 tabular-nums">
+              {bundleState.previousVersion
+                ? `${formatVersionTag(bundleState.previousVersion)}${bundleState.previousBundleId === 'builtin' ? ' (APK)' : ''}`
+                : isUrdu
+                  ? 'Koi nahi'
+                  : 'None'}
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          {onManualUpdateCheck && (
+            <button
+              type="button"
+              onClick={onManualUpdateCheck}
+              disabled={checkingUpdate}
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 px-4 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-4 w-4 ${checkingUpdate ? 'animate-spin' : ''}`} />
+              {checkingUpdate
+                ? isUrdu
+                  ? 'Check ho raha hai...'
+                  : 'Checking...'
+                : isUrdu
+                  ? 'Updates Check Karein'
+                  : 'Check for Updates'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowRollbackModal(true)}
+            disabled={!bundleState.canRollback || rollingBack}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 text-xs font-bold text-amber-900 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-400"
+          >
+            <RotateCcw className="h-4 w-4" />
+            {isUrdu ? 'Pichlay Version Par Wapas Jayein' : 'Rollback to Previous Version'}
+          </button>
+        </div>
+
+        <p className="text-[11px] leading-relaxed text-slate-500">
+          {bundleState.canRollback
+            ? isUrdu
+              ? 'Agar naya update sahi kaam na kare to pichlay version par wapas jayein. Aap ka data mehfooz rahega.'
+              : 'Reverts to the previous bundle and deletes the faulty update. All local ledger entries stay untouched.'
+            : isUrdu
+              ? 'Jab aap koi naya OTA update lagayenge to rollback button active ho jayega.'
+              : 'Rollback becomes active once an over-the-air update has been applied inside the Android APK.'}
+        </p>
+      </section>
+
+      {/* === 6. About === */}
       <section className="rounded-[24px] surface-card p-5 text-center ring-1 ring-slate-100">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-900 shadow-sm">
           <svg viewBox="0 0 64 64" className="h-9 w-9" aria-hidden="true">
@@ -848,35 +958,90 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
         <h3 className="mt-3 text-base font-bold text-slate-900">DailyHisaab</h3>
         <p className="mt-0.5 text-xs font-medium text-slate-500">
-          {getCurrentBundleVersion()} · {t.aboutSub}
+          {formatVersionTag(bundleState.currentVersion)} · {t.aboutSub}
         </p>
-        <div className="mt-3 flex flex-col items-center gap-2">
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-700">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            {t.offlineBadgeText}
-          </div>
-          {onManualUpdateCheck && (
-            <button
-              type="button"
-              onClick={onManualUpdateCheck}
-              disabled={checkingUpdate}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3.5 text-[11.5px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3 w-3 ${checkingUpdate ? 'animate-spin' : ''}`} />
-              {checkingUpdate
-                ? isUrdu
-                  ? 'Check ho raha hai...'
-                  : 'Checking...'
-                : isUrdu
-                  ? 'Update Check Karein'
-                  : 'Check for updates'}
-            </button>
-          )}
+        <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-700">
+          <ShieldCheck className="h-3.5 w-3.5" />
+          {t.offlineBadgeText}
         </div>
         <p className="mt-4 border-t border-slate-100 pt-3 text-xs font-medium text-slate-400">
           DailyHisaab — {t.poweredBy} <span className="font-semibold text-slate-600">Fayaz Jamali</span>
         </p>
       </section>
+
+      {/* Rollback Confirmation Modal */}
+      {showRollbackModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+          onClick={() => !rollingBack && setShowRollbackModal(false)}
+        >
+          <div
+            className="w-full max-w-[360px] rounded-3xl bg-white p-5 shadow-2xl animate-pop-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                <RotateCcw className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  {isUrdu ? 'Rollback Karein?' : 'Rollback Update?'}
+                </h3>
+                <p className="text-[11px] font-medium text-slate-500">
+                  {formatVersionTag(bundleState.currentVersion)} →{' '}
+                  {formatVersionTag(bundleState.previousVersion || '1.0.0')}
+                </p>
+              </div>
+            </div>
+            <p className="mt-3 text-xs leading-relaxed text-slate-600">
+              {isUrdu
+                ? 'App pichlay version par chali jayegi aur naya faulty update delete ho jayega. Aap ke saare Dakhal/Account entries bilkul mehfooz rahenge.'
+                : 'This switches back to the previous saved bundle, deletes the current downloaded update, and reloads. All local ledger entries stay untouched.'}
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowRollbackModal(false)}
+                disabled={rollingBack}
+                className="h-10 flex-1 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 disabled:opacity-50"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={rollingBack}
+                onClick={async () => {
+                  setRollingBack(true);
+                  try {
+                    const res = await UpdateService.rollbackToPrevious();
+                    showToast(
+                      isUrdu
+                        ? `Version ${formatVersionTag(res.restoredVersion)} par wapas aa gaye — data mehfooz hai`
+                        : `Rolled back to ${formatVersionTag(res.restoredVersion)} — ledger entries untouched`
+                    );
+                  } catch {
+                    setRollingBack(false);
+                    setShowRollbackModal(false);
+                    showToast(
+                      isUrdu ? 'Rollback nahi ho saka' : 'Could not roll back update',
+                      'danger'
+                    );
+                  }
+                }}
+                className="h-10 flex-1 rounded-xl bg-amber-600 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+              >
+                {rollingBack
+                  ? isUrdu
+                    ? 'Wapas ja rahe...'
+                    : 'Rolling back...'
+                  : isUrdu
+                    ? 'Haan, Rollback'
+                    : 'Confirm Rollback'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete Label Confirmation */}
       {pendingDeleteLabel && (

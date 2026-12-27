@@ -7,12 +7,12 @@ import { EntryModal } from './components/EntryModal';
 import { OpeningAdjustModal } from './components/OpeningAdjustModal';
 import { WhatsAppReportModal } from './components/WhatsAppReportModal';
 import { ExportReceiptModal } from './components/ExportReceiptModal';
-import { UpdateBanner } from './components/UpdateBanner';
+import { UpdateModal } from './components/UpdateModal';
 import { HomeView } from './views/HomeView';
 import { HistoryView } from './views/HistoryView';
 import { CloseDayView } from './views/CloseDayView';
 import { SettingsView } from './views/SettingsView';
-import { OtaUpdateInfo, checkForOtaUpdate } from './utils/updater';
+import { OtaUpdateInfo, UpdateService } from './utils/updater';
 
 const AppShell: React.FC = () => {
   const { ready, activeTab, toast, dismissToast, showToast, language } = useHisaab();
@@ -26,11 +26,16 @@ const AppShell: React.FC = () => {
     return () => clearTimeout(t);
   }, []);
 
-  // Check GitHub Releases for OTA web bundle updates cleanly in the background
+  // Confirm active bundle healthy immediately on mount so @capgo/capacitor-updater never rolls back
+  useEffect(() => {
+    void UpdateService.notifyAppReady();
+  }, []);
+
+  // Silently check raw version.json from GitHub on launch, reconnect, and foreground resume
   useEffect(() => {
     let active = true;
     const runCheck = () => {
-      void checkForOtaUpdate().then((info) => {
+      void UpdateService.checkForUpdates().then((info) => {
         if (!active || !info) return;
         setAvailableUpdate(info);
       });
@@ -56,7 +61,7 @@ const AppShell: React.FC = () => {
     if (checkingUpdate) return;
     setCheckingUpdate(true);
     try {
-      const info = await checkForOtaUpdate();
+      const info = await UpdateService.checkForUpdates();
       if (info) {
         setDismissedVersion(null);
         setAvailableUpdate(info);
@@ -74,7 +79,7 @@ const AppShell: React.FC = () => {
   };
 
   const showSplash = !ready || !minSplashDone;
-  const showUpdateBanner =
+  const showUpdateModal =
     Boolean(availableUpdate) && availableUpdate?.version !== dismissedVersion;
 
   return (
@@ -100,8 +105,8 @@ const AppShell: React.FC = () => {
         <WhatsAppReportModal />
         <ExportReceiptModal />
 
-        {showUpdateBanner && availableUpdate && (
-          <UpdateBanner
+        {showUpdateModal && availableUpdate && (
+          <UpdateModal
             update={availableUpdate}
             onDismiss={() => setDismissedVersion(availableUpdate.version)}
           />
