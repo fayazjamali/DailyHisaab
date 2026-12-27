@@ -36,7 +36,7 @@ on:
       - '.github/workflows/build-apk.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -83,6 +83,8 @@ jobs:
         run: |
           VERSION=$(node -e 'const d = require("./version.json"); console.log(String(d.version || "1.0.0").trim().replace(/^v/i, ""));')
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=RozKhata-v${VERSION}.apk" >> "$GITHUB_OUTPUT"
           echo "Built-in APK version: ${VERSION}"
 
       - name: Install dependencies and sync web app into Android
@@ -98,12 +100,23 @@ jobs:
           cd android
           chmod +x ./gradlew
           ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "../${{ steps.ver.outputs.apk_name }}"
+          ls -lh "../${{ steps.ver.outputs.apk_name }}"
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.ver.outputs.apk_name }}
+
+      - name: Attach installable APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: RozKhata ${{ steps.ver.outputs.tag }}
+          make_latest: true
+          files: |
+            ${{ steps.ver.outputs.apk_name }}
 
       - name: Clean up decoded keystore
         if: always()
