@@ -131,7 +131,7 @@ export interface DaySnapshot {
 }
 
 export interface BackupPayload {
-  app: 'DailyHisaab';
+  app: 'RozKhata' | 'DailyHisaab';
   schemaVersion: 1 | 2;
   exportedAt: string;
   poweredBy: 'Fayaz Jamali';

@@ -7,7 +7,7 @@ interface SplashScreenProps {
 export const SplashScreen: React.FC<SplashScreenProps> = ({ visible }) => {
   return (
     <div
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-between bg-slate-900 text-white transition-opacity duration-300 ${
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-between bg-black text-white transition-opacity duration-300 ${
         visible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
       }`}
       aria-hidden={!visible}
@@ -15,19 +15,19 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ visible }) => {
       <div className="h-12" />
 
       <div className="flex flex-col items-center gap-5 px-6 text-center">
-        <div className="flex h-20 w-20 items-center justify-center rounded-[24px] bg-slate-800 shadow-2xl ring-1 ring-white/10">
-          <svg viewBox="0 0 64 64" className="h-14 w-14" aria-hidden="true">
-            <rect x="10" y="13" width="44" height="17" rx="5" fill="#10B981" />
-            <rect x="10" y="34" width="44" height="17" rx="5" fill="#3B82F6" />
-            <rect x="23" y="19.5" width="18" height="4" rx="2" fill="#FFFFFF" fillOpacity="0.95" />
-            <circle cx="19" cy="42.5" r="2.6" fill="#FFFFFF" fillOpacity="0.95" />
-            <rect x="25" y="40.5" width="21" height="4" rx="2" fill="#FFFFFF" fillOpacity="0.95" />
-          </svg>
+        <div className="flex h-24 w-24 items-center justify-center overflow-hidden rounded-[26px] bg-black shadow-2xl ring-1 ring-emerald-400/20">
+          <img
+            src="./icons/rozkhata-logo.png"
+            alt="RozKhata logo"
+            className="h-full w-full object-contain"
+          />
         </div>
 
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">DailyHisaab</h1>
-          <p className="mt-1.5 text-sm font-medium text-slate-400">Dakhal &amp; Account · Offline Ready</p>
+          <h1 className="text-2xl font-bold tracking-tight text-white">RozKhata</h1>
+          <p className="mt-1.5 text-sm font-medium text-emerald-300/80">
+            Dakhal &amp; Account · Offline Ready
+          </p>
         </div>
       </div>
 

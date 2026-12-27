@@ -93,8 +93,8 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ update, onDismiss }) =
                       ? 'Update lag raha hai...'
                       : 'Applying update & reloading...'
                     : isUrdu
-                      ? 'Naya DailyHisaab version tayar hai'
-                      : 'A newer DailyHisaab web update is ready'}
+                      ? 'Naya RozKhata version tayar hai'
+                      : 'A newer RozKhata web update is ready'}
               </p>
             </div>
           </div>

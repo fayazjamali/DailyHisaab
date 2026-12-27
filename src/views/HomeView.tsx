@@ -146,14 +146,12 @@ export const HomeView: React.FC = () => {
       {/* Clean Top Bar: Brand + Language Toggle + Date Switcher */}
       <header className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-900 shadow-sm">
-            <svg viewBox="0 0 64 64" className="h-5 w-5" aria-hidden="true">
-              <rect x="8" y="12" width="48" height="18" rx="5" fill="#10B981" />
-              <rect x="8" y="34" width="48" height="18" rx="5" fill="#3B82F6" />
-              <rect x="22" y="19" width="20" height="4" rx="2" fill="#FFFFFF" />
-              <circle cx="18" cy="43" r="2.8" fill="#FFFFFF" />
-              <rect x="24" y="41" width="22" height="4" rx="2" fill="#FFFFFF" />
-            </svg>
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-black shadow-sm ring-1 ring-slate-200/80">
+            <img
+              src="./icons/rozkhata-logo.png"
+              alt="RozKhata"
+              className="h-full w-full object-contain"
+            />
           </div>
           <div className="min-w-0">
             <h1 className="truncate text-[16px] font-bold leading-tight text-slate-900">

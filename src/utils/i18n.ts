@@ -200,7 +200,7 @@ export interface UIStrings {
 }
 
 const EN: UIStrings = {
-  appName: 'DailyHisaab',
+  appName: 'RozKhata',
   offlineReady: 'Offline Ready',
   offlineMode: 'Offline Mode',
   localOnly: 'Saved Locally',
@@ -393,7 +393,7 @@ const EN: UIStrings = {
 };
 
 const UR_ROMAN: UIStrings = {
-  appName: 'DailyHisaab',
+  appName: 'RozKhata',
   offlineReady: 'Offline Tayar',
   offlineMode: 'Offline Mode',
   localOnly: 'Phone Par Mehfooz',

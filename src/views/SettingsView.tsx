@@ -243,7 +243,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           !Array.isArray(parsed.data.entries) ||
           !Array.isArray(parsed.data.labels)
         ) {
-          setImportError('Invalid DailyHisaab backup file format.');
+          setImportError('Invalid RozKhata backup file format.');
           return;
         }
         setImportPreview(parsed);
@@ -273,7 +273,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!installPrompt) return;
     await installPrompt.prompt();
     const res = await installPrompt.userChoice;
-    if (res.outcome === 'accepted') showToast('DailyHisaab installed!');
+    if (res.outcome === 'accepted') showToast('RozKhata installed!');
     setInstallPrompt(null);
   };
 
@@ -309,7 +309,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <Smartphone className="h-5 w-5 text-emerald-400" />
             </div>
             <div>
-              <p className="text-sm font-bold">Install DailyHisaab</p>
+              <p className="text-sm font-bold">Install RozKhata</p>
               <p className="text-[11px] text-slate-300">Add to your Android home screen</p>
             </div>
           </div>
@@ -947,16 +947,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* === 6. About === */}
       <section className="rounded-[24px] surface-card p-5 text-center ring-1 ring-slate-100">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-900 shadow-sm">
-          <svg viewBox="0 0 64 64" className="h-9 w-9" aria-hidden="true">
-            <rect x="8" y="12" width="48" height="18" rx="5" fill="#10B981" />
-            <rect x="8" y="34" width="48" height="18" rx="5" fill="#3B82F6" />
-            <rect x="22" y="19" width="20" height="4" rx="2" fill="#FFFFFF" />
-            <circle cx="18" cy="43" r="2.8" fill="#FFFFFF" />
-            <rect x="24" y="41" width="22" height="4" rx="2" fill="#FFFFFF" />
-          </svg>
+        <div className="mx-auto flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-black shadow-sm">
+          <img
+            src="./icons/rozkhata-logo.png"
+            alt="RozKhata"
+            className="h-full w-full object-contain"
+          />
         </div>
-        <h3 className="mt-3 text-base font-bold text-slate-900">DailyHisaab</h3>
+        <h3 className="mt-3 text-base font-bold text-slate-900">RozKhata</h3>
         <p className="mt-0.5 text-xs font-medium text-slate-500">
           {formatVersionTag(bundleState.currentVersion)} · {t.aboutSub}
         </p>
@@ -965,7 +963,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {t.offlineBadgeText}
         </div>
         <p className="mt-4 border-t border-slate-100 pt-3 text-xs font-medium text-slate-400">
-          DailyHisaab — {t.poweredBy} <span className="font-semibold text-slate-600">Fayaz Jamali</span>
+          RozKhata — {t.poweredBy} <span className="font-semibold text-slate-600">Fayaz Jamali</span>
         </p>
       </section>
 

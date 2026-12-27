@@ -1,4 +1,4 @@
-# DailyHisaab
+# RozKhata
 
 An offline-first mobile web app (PWA) ready to package as an Android APK, built strictly for tracking daily balances across two money locations:
 
@@ -50,4 +50,4 @@ npx cap open android
 Deploy `dist/` to any HTTPS host (e.g., GitHub Pages, Netlify, or Vercel), paste the URL into [PWABuilder](https://www.pwabuilder.com/), and download the signed Android APK/AAB package. The app includes `manifest.json`, high-res icons, maskable icon, and a Workbox offline service worker.
 
 ---
-DailyHisaab — Powered By Fayaz Jamali
+RozKhata — Powered By Fayaz Jamali

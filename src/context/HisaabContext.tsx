@@ -703,7 +703,7 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (mode: 'download' | 'share' | 'copy' = 'download') => {
       const nowIso = new Date().toISOString();
       const payload: BackupPayload = {
-        app: 'DailyHisaab',
+        app: 'RozKhata',
         schemaVersion: 2,
         exportedAt: nowIso,
         poweredBy: 'Fayaz Jamali',
@@ -717,7 +717,7 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         },
       };
       const jsonStr = JSON.stringify(payload, null, 2);
-      const filename = `DailyHisaab-backup-${getTodayISO()}.json`;
+      const filename = `RozKhata-backup-${getTodayISO()}.json`;
       const sizeBytes = getByteSize(jsonStr);
       const rangeLabel = getDateRangeLabel(entries);
 
@@ -743,7 +743,7 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             jsonStr,
             filename,
             'application/json',
-            'DailyHisaab Backup'
+            'RozKhata Backup'
           );
           if (actualMethod === 'share') {
             locationHint =
@@ -809,7 +809,7 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       const csv = lines.join('\n');
       const suffix = filenameSuffix ? `-${filenameSuffix}` : `-${getTodayISO()}`;
-      const filename = `DailyHisaab-entries${suffix}.csv`;
+      const filename = `RozKhata-entries${suffix}.csv`;
       downloadFile(csv, filename, 'text/csv;charset=utf-8;');
 
       setExportReceipt({

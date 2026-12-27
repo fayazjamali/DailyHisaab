@@ -327,7 +327,7 @@ export const UpdateService = {
     if (compareVersions(remoteVersion, currentVersion) > 0) {
       return {
         version: remoteVersion,
-        notes: notes.length > 0 ? notes : [`DailyHisaab ${formatVersionTag(remoteVersion)} improvements.`],
+        notes: notes.length > 0 ? notes : [`RozKhata ${formatVersionTag(remoteVersion)} improvements.`],
         url: zipUrl,
         releaseUrl,
       };

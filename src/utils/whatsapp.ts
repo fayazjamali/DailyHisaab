@@ -112,7 +112,7 @@ export function buildDayWhatsAppReport(
   const lines: string[] = [];
 
   if (lang === 'ur') {
-    lines.push(`*📊 ڈیلی حساب — روزانہ رپورٹ*`);
+    lines.push(`*📊 روز کھاتہ — روزانہ رپورٹ*`);
     lines.push(`📅 تاریخ: *${dateText}*`);
     lines.push(`━━━━━━━━━━━━━━━━`);
     lines.push(`*💰 موجودہ بیلنس*`);
@@ -162,7 +162,7 @@ export function buildDayWhatsAppReport(
       lines.push(`• حالت: *دن ابھی کھلا ہے*`);
     }
   } else if (lang === 'ur_roman') {
-    lines.push(`*📊 DailyHisaab — Rozana Report*`);
+    lines.push(`*📊 RozKhata — Rozana Report*`);
     lines.push(`📅 Tareekh: *${dateText}*`);
     lines.push(`━━━━━━━━━━━━━━━━`);
     lines.push(`*💰 Maujooda Balance*`);
@@ -212,7 +212,7 @@ export function buildDayWhatsAppReport(
       lines.push(`• Haalat: *Din abhi khula hai*`);
     }
   } else {
-    lines.push(`*📊 DailyHisaab — Daily Summary*`);
+    lines.push(`*📊 RozKhata — Daily Summary*`);
     lines.push(`📅 Date: *${dateText}*`);
     lines.push(`━━━━━━━━━━━━━━━━`);
     lines.push(`*💰 Current Expected Balance*`);
@@ -296,7 +296,7 @@ export function buildDayWhatsAppReport(
   }
 
   lines.push(`━━━━━━━━━━━━━━━━`);
-  lines.push(`_DailyHisaab · Powered By Fayaz Jamali_`);
+  lines.push(`_RozKhata · Powered By Fayaz Jamali_`);
   return lines.join('\n');
 }
 
@@ -329,7 +329,7 @@ export function buildRangeWhatsAppReport(
   const lines: string[] = [];
 
   if (lang === 'ur') {
-    lines.push(`*📊 ڈیلی حساب — حساب رپورٹ*`);
+    lines.push(`*📊 روز کھاتہ — حساب رپورٹ*`);
     lines.push(`📅 عرصہ: *${period}* (${walletTag})`);
     lines.push(`━━━━━━━━━━━━━━━━`);
     lines.push(`• کل آیا: *${formatPKR(summary.totalIn)}*`);
@@ -350,7 +350,7 @@ export function buildRangeWhatsAppReport(
     lines.push(`• کل: *${formatPKR(latestSnap.combinedAmount)}*`);
     lines.push(`• کلوزنگ فرق والے دن: ${summary.mismatchDates.length}`);
   } else if (lang === 'ur_roman') {
-    lines.push(`*📊 DailyHisaab — Record Report*`);
+    lines.push(`*📊 RozKhata — Record Report*`);
     lines.push(`📅 Arsa: *${period}* (${walletTag})`);
     lines.push(`━━━━━━━━━━━━━━━━`);
     lines.push(`• Kul Aaya: *${formatPKR(summary.totalIn)}*`);
@@ -371,7 +371,7 @@ export function buildRangeWhatsAppReport(
     lines.push(`• Kul: *${formatPKR(latestSnap.combinedAmount)}*`);
     lines.push(`• Farq wale band din: ${summary.mismatchDates.length}`);
   } else {
-    lines.push(`*📊 DailyHisaab — Period Summary*`);
+    lines.push(`*📊 RozKhata — Period Summary*`);
     lines.push(`📅 Period: *${period}* (${walletTag})`);
     lines.push(`━━━━━━━━━━━━━━━━`);
     lines.push(`• Total Money In: *${formatPKR(summary.totalIn)}*`);
@@ -394,6 +394,6 @@ export function buildRangeWhatsAppReport(
   }
 
   lines.push(`━━━━━━━━━━━━━━━━`);
-  lines.push(`_DailyHisaab · Powered By Fayaz Jamali_`);
+  lines.push(`_RozKhata · Powered By Fayaz Jamali_`);
   return lines.join('\n');
 }

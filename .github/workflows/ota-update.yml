@@ -57,7 +57,7 @@ jobs:
 
             const releaseAsset = {
               version: rawVer,
-              notes: notes.length > 0 ? notes : [`DailyHisaab update ${tag}`],
+              notes: notes.length > 0 ? notes : [`RozKhata update ${tag}`],
               url,
             };
             fs.writeFileSync("release-version.json", JSON.stringify(releaseAsset, null, 2));
@@ -85,7 +85,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: DailyHisaab ${{ steps.meta.outputs.tag }}
+          name: RozKhata ${{ steps.meta.outputs.tag }}
           body_path: release-notes.md
           make_latest: true
           files: |
