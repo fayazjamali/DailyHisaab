@@ -10,16 +10,25 @@ export interface EditAuditItem {
   summary: string;
 }
 
+export interface LabelSnapshot {
+  id: string;
+  name: string;
+  urduName?: string | null;
+  color: string;
+}
+
 export interface TransactionEntry {
   id: string;
   type: EntryType;
   amount: number; // positive PKR amount
   wallet: WalletType; // 'in' | 'out': wallet affected; 'transfer': source wallet
   toWallet?: WalletType; // 'transfer': destination wallet
-  labelId?: string | null; // 'out': linked custom label id
-  labelSnapshot?: string | null; // preserved historical label name
-  labelUrduSnapshot?: string | null; // preserved historical Urdu / Roman Urdu name
-  labelColorSnapshot?: string | null; // preserved hex color
+  labelId?: string | null; // primary label id (backward compatible)
+  labelSnapshot?: string | null; // primary preserved historical label name
+  labelUrduSnapshot?: string | null; // primary preserved Urdu / Roman Urdu name
+  labelColorSnapshot?: string | null; // primary preserved hex color
+  labelIds?: string[]; // multiple selected label ids (for both Money In and Money Out)
+  labelSnapshots?: LabelSnapshot[]; // preserved snapshots for every attached label
   description: string;
   date: string; // local YYYY-MM-DD
   time: string; // local HH:mm (24h)
@@ -40,6 +49,7 @@ export interface CustomLabel {
   kind?: LabelKind; // defaults to 'out' for backward compatibility
   archived: boolean;
   sortOrder: number;
+  lastUsedAt?: string; // ISO timestamp for recent-first priority ordering
   createdAt: string;
   updatedAt: string;
 }
@@ -60,6 +70,17 @@ export interface ExportReceipt {
   dateRangeLabel: string;
   method: 'download' | 'share' | 'copy';
   locationHint: string;
+}
+
+export interface FolderSyncStatus {
+  isNative: boolean;
+  folderPath: string;
+  dataFile: string;
+  humanPath: string;
+  linked: boolean;
+  lastSyncedAt: string | null;
+  lastSizeBytes: number | null;
+  syncError: string | null;
 }
 
 export interface OpeningAdjustment {

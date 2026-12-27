@@ -29,11 +29,13 @@ import { useHisaab } from '../context/HisaabContext';
 import {
   LABEL_COLOR_PALETTE,
   formatAuditTimestamp,
+  formatBytes,
   formatPKR,
   getTodayISO,
   hexToRgba,
 } from '../utils/format';
 import { formatPhoneDisplay } from '../utils/whatsapp';
+import { isNativeAndroidStorage, pickNativeJsonFile } from '../utils/storageBridge';
 import {
   BundleState,
   UpdateService,
@@ -64,6 +66,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     labels,
     whatsappContacts,
     lastBackupAt,
+    folderSync,
     labelManagerSignal,
     whatsappSectionSignal,
     createLabel,
@@ -76,6 +79,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     exportBackupJson,
     exportTransactionsCsv,
     importBackupJson,
+    syncDataFolderNow,
+    linkDataFolder,
+    restoreFromDataFolder,
     resetAllData,
     showToast,
   } = useHisaab();
@@ -178,10 +184,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const usageByLabel = useMemo(() => {
     const map: Record<string, { count: number; total: number }> = {};
     for (const e of entries) {
-      if (e.type === 'transfer' || !e.labelId) continue;
-      if (!map[e.labelId]) map[e.labelId] = { count: 0, total: 0 };
-      map[e.labelId].count += 1;
-      map[e.labelId].total += e.amount;
+      if (e.type === 'transfer') continue;
+      const ids = Array.from(
+        new Set(
+          Array.isArray(e.labelIds) && e.labelIds.length > 0
+            ? e.labelIds.filter(Boolean)
+            : e.labelId
+              ? [e.labelId]
+              : []
+        )
+      );
+      for (const id of ids) {
+        if (!map[id]) map[id] = { count: 0, total: 0 };
+        map[id].count += 1;
+        map[id].total += e.amount;
+      }
     }
     return map;
   }, [entries]);
@@ -229,31 +246,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setEditingLabel(null);
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const parseJsonBackup = (raw: string) => {
     setImportError('');
+    try {
+      const parsed = JSON.parse(raw) as BackupPayload;
+      if (
+        !parsed ||
+        !parsed.data ||
+        !Array.isArray(parsed.data.entries) ||
+        !Array.isArray(parsed.data.labels)
+      ) {
+        setImportError('Invalid RozKhata backup file format.');
+        return;
+      }
+      setImportPreview(parsed);
+    } catch {
+      setImportError('Could not read JSON file. Please pick a valid backup.');
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result)) as BackupPayload;
-        if (
-          !parsed ||
-          !parsed.data ||
-          !Array.isArray(parsed.data.entries) ||
-          !Array.isArray(parsed.data.labels)
-        ) {
-          setImportError('Invalid RozKhata backup file format.');
-          return;
-        }
-        setImportPreview(parsed);
-      } catch {
-        setImportError('Could not read JSON file. Please pick a valid backup.');
-      } finally {
-        if (fileInputRef.current) fileInputRef.current.value = '';
-      }
+      parseJsonBackup(String(reader.result));
+      if (fileInputRef.current) fileInputRef.current.value = '';
     };
     reader.readAsText(file);
+  };
+
+  const handleTriggerImport = async () => {
+    setImportError('');
+    if (isNativeAndroidStorage()) {
+      const res = await pickNativeJsonFile();
+      if (res.picked && res.content) {
+        parseJsonBackup(res.content);
+        return;
+      }
+      if (res.picked === false) return;
+    }
+    fileInputRef.current?.click();
   };
 
   const handleConfirmImport = async () => {
@@ -763,24 +796,70 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* Clear Explanation of Where Data Goes */}
-        <div className="flex items-start gap-2.5 rounded-2xl bg-blue-50/80 p-3 text-xs leading-relaxed text-blue-900 ring-1 ring-blue-100">
-          <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
-          <div className="space-y-1">
-            <p className="font-bold">{t.howToRestoreTitle}</p>
-            <p className="text-[11.5px] text-blue-800">{t.backupWhereHint}</p>
-            <p className="text-[11px] font-semibold text-blue-900">
-              {lastBackupAt
-                ? `${t.lastBackupLabel}: ${formatAuditTimestamp(lastBackupAt)}`
-                : t.neverBackedUp}
-            </p>
+        {/* Automatic RozKhata Data Folder (Android Offline Mirror) */}
+        <div className="space-y-2.5 rounded-2xl bg-emerald-50/70 p-3 text-xs leading-relaxed text-emerald-950 ring-1 ring-emerald-200/80">
+          <div className="flex items-start gap-2.5">
+            <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-bold text-emerald-900">RozKhata Data Folder</p>
+                <span className="rounded-full bg-white px-2 py-0.5 text-[9.5px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                  {folderSync.linked ? 'Linked' : folderSync.isNative ? 'Auto-Sync ON' : 'APK Feature'}
+                </span>
+              </div>
+              <p className="break-words text-[11px] font-medium text-emerald-800">
+                {folderSync.humanPath}
+              </p>
+              <p className="text-[10.5px] text-emerald-700">
+                {folderSync.lastSyncedAt
+                  ? `Auto-updated: ${formatAuditTimestamp(folderSync.lastSyncedAt)}${folderSync.lastSizeBytes ? ` · ${formatBytes(folderSync.lastSizeBytes)}` : ''}`
+                  : isUrdu
+                    ? 'Offline istemal ke dauran rozkhata-data.json khud update hoti rehti hai.'
+                    : 'Continuously updates rozkhata-data.json offline so you can copy & restore anytime.'}
+              </p>
+            </div>
           </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => void syncDataFolderNow()}
+              className="flex h-8 items-center justify-center gap-1 rounded-xl bg-white px-2 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100/60"
+            >
+              <RefreshCw className="h-3 w-3" />
+              {isUrdu ? 'Abhi Sync Karein' : 'Sync Now'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void linkDataFolder()}
+              className="flex h-8 items-center justify-center gap-1 rounded-xl bg-emerald-700 px-2 text-[11px] font-bold text-white hover:bg-emerald-800"
+            >
+              <FolderOpen className="h-3 w-3" />
+              {folderSync.linked ? 'Change Folder' : 'Link Folder'}
+            </button>
+          </div>
+          {folderSync.isNative && (
+            <button
+              type="button"
+              onClick={() => void restoreFromDataFolder()}
+              className="flex h-8 w-full items-center justify-center gap-1 rounded-xl bg-white/90 text-[11px] font-bold text-slate-700 ring-1 ring-slate-200 hover:bg-white"
+            >
+              <Upload className="h-3 w-3 text-emerald-600" />
+              {isUrdu ? 'Data Folder Se Restore Karein' : 'Restore from RozKhata Data'}
+            </button>
+          )}
         </div>
+
+        <p className="text-[11px] font-medium text-slate-500">
+          {lastBackupAt
+            ? `${t.lastBackupLabel}: ${formatAuditTimestamp(lastBackupAt)}`
+            : t.neverBackedUp}
+        </p>
 
         <div className="space-y-2">
           <button
             type="button"
-            onClick={() => exportBackupJson('download')}
+            onClick={() => void exportBackupJson('download')}
             className="flex h-11 w-full items-center justify-between rounded-2xl bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800"
           >
             <span className="inline-flex items-center gap-2.5">
@@ -793,7 +872,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => exportBackupJson('share')}
+              onClick={() => void exportBackupJson('share')}
               className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
             >
               <Share2 className="h-3.5 w-3.5" />
@@ -801,7 +880,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => exportBackupJson('copy')}
+              onClick={() => void exportBackupJson('copy')}
               className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50"
             >
               <Copy className="h-3.5 w-3.5" />
@@ -811,7 +890,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <button
             type="button"
-            onClick={() => exportTransactionsCsv(entries, 'all')}
+            onClick={() => void exportTransactionsCsv(entries, 'all')}
             disabled={entries.length === 0}
             className="flex h-11 w-full items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
           >
@@ -825,13 +904,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".json,application/json"
+            accept=".json,application/json,text/plain,*/*"
             onChange={handleFileChange}
             className="hidden"
           />
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => void handleTriggerImport()}
             className="flex h-11 w-full items-center justify-between rounded-2xl border border-blue-200 bg-blue-50/70 px-4 text-sm font-bold text-blue-900 hover:bg-blue-100"
           >
             <span className="inline-flex items-center gap-2.5">
@@ -962,9 +1041,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <ShieldCheck className="h-3.5 w-3.5" />
           {t.offlineBadgeText}
         </div>
-        <p className="mt-4 border-t border-slate-100 pt-3 text-xs font-medium text-slate-400">
-          RozKhata — {t.poweredBy} <span className="font-semibold text-slate-600">Fayaz Jamali</span>
-        </p>
+
+        <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4">
+          <p className="text-xs font-semibold text-slate-500">
+            Designed &amp; Developed by{' '}
+            <span className="font-bold text-slate-900">Fayaz Jamali</span>
+          </p>
+          <a
+            href="https://wa.me/923072466124?text=Assalam-o-Alaikum%20Fayaz%20Jamali%2C%20I%20am%20contacting%20you%20about%20RozKhata."
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] px-4 text-xs font-bold text-white shadow-sm transition-transform active:scale-[0.98] hover:bg-[#1FB858]"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              className="h-4 w-4 fill-current shrink-0"
+              aria-hidden="true"
+            >
+              <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.82 14.07c-.24.68-1.42 1.3-1.96 1.38-.5.07-1.13.1-1.82-.12-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.17-4.94-4.37-.14-.19-1.18-1.57-1.18-3 0-1.42.75-2.12 1.02-2.41.27-.29.59-.36.79-.36.2 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.83 2.02.9 2.17.07.14.12.31.02.5-.1.19-.14.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.13.58.17.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.41.29.14.46.12.63-.07.17-.19.72-.84.91-1.13.19-.29.39-.24.65-.14.27.1 1.69.8 1.98.94.29.14.48.22.55.34.07.12.07.7-.17 1.38z" />
+            </svg>
+            <span className="whitespace-nowrap">WhatsApp · 0307-2466124</span>
+          </a>
+        </div>
       </section>
 
       {/* Rollback Confirmation Modal */}

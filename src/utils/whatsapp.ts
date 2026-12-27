@@ -1,5 +1,5 @@
 import { CustomLabel, DaySnapshot, ReportLanguage, WalletFilter } from '../types';
-import { getEntryDisplayLabel, RangeSummary, roundMoney } from './calculations';
+import { getEntryDisplayLabels, RangeSummary, roundMoney } from './calculations';
 import { formatDisplayDate, formatFullDate, formatPKR, formatSignedPKR, formatTime12h } from './format';
 
 /**
@@ -72,37 +72,39 @@ export function buildDayWhatsAppReport(
   const totalIn = roundMoney(snap.dakhalIn + snap.accountIn);
   const totalOut = snap.totalWentOut;
 
-  // Compute label breakdowns for Money In and Money Out
+  // Compute label breakdowns for Money In and Money Out (supports multiple labels per entry)
   const lblOutTotals = new Map<string, { name: string; urduName?: string; total: number; count: number }>();
   const lblInTotals = new Map<string, { name: string; urduName?: string; total: number; count: number }>();
   for (const e of snap.entries) {
     if (e.type === 'out') {
-      const info = getEntryDisplayLabel(e, labelsMap);
-      const prev = lblOutTotals.get(info.id);
-      if (prev) {
-        prev.total = roundMoney(prev.total + e.amount);
-        prev.count += 1;
-      } else {
-        lblOutTotals.set(info.id, {
-          name: info.name,
-          urduName: info.urduName,
-          total: roundMoney(e.amount),
-          count: 1,
-        });
+      for (const info of getEntryDisplayLabels(e, labelsMap)) {
+        const prev = lblOutTotals.get(info.id);
+        if (prev) {
+          prev.total = roundMoney(prev.total + e.amount);
+          prev.count += 1;
+        } else {
+          lblOutTotals.set(info.id, {
+            name: info.name,
+            urduName: info.urduName,
+            total: roundMoney(e.amount),
+            count: 1,
+          });
+        }
       }
-    } else if (e.type === 'in' && (e.labelId || e.labelSnapshot)) {
-      const info = getEntryDisplayLabel(e, labelsMap);
-      const prev = lblInTotals.get(info.id);
-      if (prev) {
-        prev.total = roundMoney(prev.total + e.amount);
-        prev.count += 1;
-      } else {
-        lblInTotals.set(info.id, {
-          name: info.name,
-          urduName: info.urduName,
-          total: roundMoney(e.amount),
-          count: 1,
-        });
+    } else if (e.type === 'in') {
+      for (const info of getEntryDisplayLabels(e, labelsMap)) {
+        const prev = lblInTotals.get(info.id);
+        if (prev) {
+          prev.total = roundMoney(prev.total + e.amount);
+          prev.count += 1;
+        } else {
+          lblInTotals.set(info.id, {
+            name: info.name,
+            urduName: info.urduName,
+            total: roundMoney(e.amount),
+            count: 1,
+          });
+        }
       }
     }
   }
@@ -285,7 +287,13 @@ export function buildDayWhatsAppReport(
             : lang === 'ur'
               ? 'اکاؤنٹ'
               : 'Account';
-      const lbl = e.type === 'out' ? getLabelText(getEntryDisplayLabel(e, labelsMap), lang) : '';
+      const lbls =
+        e.type !== 'transfer'
+          ? getEntryDisplayLabels(e, labelsMap)
+              .map((l) => getLabelText(l, lang))
+              .filter(Boolean)
+          : [];
+      const lbl = lbls.join(', ');
       const desc = e.description || lbl || (e.type === 'transfer' ? 'Transfer' : e.type === 'in' ? 'In' : 'Out');
       const timeStr = formatTime12h(e.time);
       lines.push(`${sign}${formatPKR(e.amount)} | ${wName}${lbl ? ` [${lbl}]` : ''} — ${desc} (${timeStr})`);

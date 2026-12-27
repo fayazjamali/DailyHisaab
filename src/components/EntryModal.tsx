@@ -69,7 +69,7 @@ export const EntryModal: React.FC = () => {
   const [amountStr, setAmountStr] = useState('');
   const [wallet, setWallet] = useState<WalletType>('dakhal');
   const [toWallet, setToWallet] = useState<WalletType>('account');
-  const [labelId, setLabelId] = useState<string | null>(null);
+  const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>([]);
   const [description, setDescription] = useState('');
   const [date, setDate] = useState(getTodayISO());
   const [time, setTime] = useState(getCurrentTimeHHMM());
@@ -78,11 +78,12 @@ export const EntryModal: React.FC = () => {
 
   const [showDateTimePickers, setShowDateTimePickers] = useState(false);
 
-  // Inline new label creation
+  // Inline new label creation (can be Money In, Money Out, or Both!)
   const [showNewLabel, setShowNewLabel] = useState(false);
   const [newLabelName, setNewLabelName] = useState('');
   const [newLabelUrdu, setNewLabelUrdu] = useState('');
   const [newLabelColor, setNewLabelColor] = useState(LABEL_COLOR_PALETTE[4].hex);
+  const [newLabelKind, setNewLabelKind] = useState<'in' | 'out' | 'both'>('out');
 
   // Audit & delete
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -135,20 +136,28 @@ export const EntryModal: React.FC = () => {
       setAmountStr(String(editingEntry.amount));
       setWallet(editingEntry.wallet);
       setToWallet(editingEntry.toWallet ?? (editingEntry.wallet === 'dakhal' ? 'account' : 'dakhal'));
-      setLabelId(editingEntry.labelId ?? null);
+      const initialIds =
+        Array.isArray(editingEntry.labelIds) && editingEntry.labelIds.length > 0
+          ? editingEntry.labelIds
+          : editingEntry.labelId
+            ? [editingEntry.labelId]
+            : [];
+      setSelectedLabelIds(initialIds);
       setDescription(editingEntry.description);
       setDate(editingEntry.date);
       setTime(editingEntry.time);
+      setNewLabelKind(editingEntry.type === 'in' ? 'in' : 'out');
     } else {
       setType(entryDefaultType);
       setAmountStr('');
       setWallet('dakhal');
       setToWallet('account');
-      setLabelId(null);
+      setSelectedLabelIds([]);
       setDescription('');
       setDate(entryDateOverride || getTodayISO());
       setTime(getCurrentTimeHHMM());
       setNewLabelColor(entryDefaultType === 'in' ? '#059669' : '#DC2626');
+      setNewLabelKind(entryDefaultType === 'in' ? 'in' : 'out');
     }
 
     const timer = setTimeout(() => {
@@ -157,7 +166,7 @@ export const EntryModal: React.FC = () => {
     return () => clearTimeout(timer);
   }, [entryModalOpen, editingEntry, entryDefaultType, entryDateOverride]);
 
-  // Filter active labels matching the active entry tab ('in' or 'out' or 'both')
+  // Filter active labels matching the active entry tab ('in' or 'out' or 'both') — already sorted recent-first!
   const visibleLabels = useMemo(() => {
     if (type === 'transfer') return [];
     return activeLabels.filter((lbl) => {
@@ -234,30 +243,37 @@ export const EntryModal: React.FC = () => {
     setSuggestedAmountHint(null);
     if (nextType === 'transfer') {
       setToWallet(wallet === 'dakhal' ? 'account' : 'dakhal');
-      setLabelId(null);
+      setSelectedLabelIds([]);
     } else {
-      // Clear selected label only if it doesn't belong to the new tab
-      if (labelId) {
-        const lbl = labelsMap[labelId];
-        const k = lbl?.kind ?? 'out';
-        if (k !== 'both' && k !== nextType) {
-          setLabelId(null);
-        }
-      }
+      // Keep only selected labels compatible with the switched tab ('both' always stays!)
+      setSelectedLabelIds((prev) =>
+        prev.filter((id) => {
+          const lbl = labelsMap[id];
+          if (!lbl) return false;
+          const k = lbl.kind ?? 'out';
+          return k === 'both' || k === nextType;
+        })
+      );
       setNewLabelColor(nextType === 'in' ? '#059669' : '#DC2626');
+      setNewLabelKind(nextType === 'in' ? 'in' : 'out');
     }
+  };
+
+  const toggleLabelSelection = (id: string) => {
+    setSelectedLabelIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
   };
 
   const handleApplySuggestion = (s: HistorySuggestion) => {
     setDescription(s.text);
     setWallet(s.lastWallet);
     if (type !== 'transfer' && s.lastLabelId && labelsMap[s.lastLabelId] && !labelsMap[s.lastLabelId].archived) {
-      setLabelId(s.lastLabelId);
+      setSelectedLabelIds((prev) => (prev.includes(s.lastLabelId!) ? prev : [...prev, s.lastLabelId!]));
     }
     if (!amountStr.trim() && s.lastAmount > 0) {
       setSuggestedAmountHint(s.lastAmount);
     }
-    // Keep keyboard smooth
     if (parsedAmount <= 0) {
       amountRef.current?.focus();
     }
@@ -268,15 +284,14 @@ export const EntryModal: React.FC = () => {
     if (!trimmed) return;
     const existingMatch = activeLabels.find((l) => l.name.toLowerCase() === trimmed.toLowerCase());
     if (existingMatch) {
-      setLabelId(existingMatch.id);
+      setSelectedLabelIds((prev) => (prev.includes(existingMatch.id) ? prev : [...prev, existingMatch.id]));
       setShowNewLabel(false);
       setNewLabelName('');
       setNewLabelUrdu('');
       return;
     }
-    const kind = type === 'in' ? 'in' : 'out';
-    const created = await createLabel(trimmed, newLabelColor, newLabelUrdu, kind);
-    setLabelId(created.id);
+    const created = await createLabel(trimmed, newLabelColor, newLabelUrdu, newLabelKind);
+    setSelectedLabelIds((prev) => [...prev, created.id]);
     setShowNewLabel(false);
     setNewLabelName('');
     setNewLabelUrdu('');
@@ -297,7 +312,8 @@ export const EntryModal: React.FC = () => {
         amount: parsedAmount,
         wallet,
         toWallet: type === 'transfer' ? toWallet : undefined,
-        labelId: type !== 'transfer' ? labelId : null,
+        labelIds: type !== 'transfer' ? selectedLabelIds : [],
+        labelId: type !== 'transfer' ? (selectedLabelIds[0] ?? null) : null,
         description,
         date,
         time,
@@ -553,18 +569,30 @@ export const EntryModal: React.FC = () => {
             </div>
           )}
 
-          {/* Labels Row — NOW AVAILABLE ON BOTH MONEY IN & MONEY OUT */}
+          {/* Labels Row — multi-select enabled on BOTH Money In & Money Out, sorted most-recent first */}
           {type !== 'transfer' && (
             <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[10.5px] font-semibold text-slate-400">
+                <span>
+                  {language === 'ur_roman'
+                    ? 'Labels (1 ya zyada chunein · recent pehle)'
+                    : 'Labels (pick 1 or more · recent first)'}
+                </span>
+                {selectedLabelIds.length > 0 && (
+                  <span className="rounded-full bg-slate-900 px-1.5 py-0.5 text-[9.5px] font-bold text-white tabular-nums">
+                    {selectedLabelIds.length} selected
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
                 {visibleLabels.map((lbl) => {
-                  const selected = labelId === lbl.id;
+                  const selected = selectedLabelIds.includes(lbl.id);
                   const display = getLocalizedLabelName(lbl, language);
                   return (
                     <button
                       key={lbl.id}
                       type="button"
-                      onClick={() => setLabelId(selected ? null : lbl.id)}
+                      onClick={() => toggleLabelSelection(lbl.id)}
                       className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold transition-all active:scale-95"
                       style={
                         selected
@@ -587,25 +615,22 @@ export const EntryModal: React.FC = () => {
                 })}
 
                 {editingEntry &&
-                  ((labelId && !visibleLabels.some((l) => l.id === labelId)) ||
-                    (!labelId && editingEntry.labelSnapshot)) && (
-                    <span
-                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold text-white"
-                      style={{
-                        backgroundColor:
-                          (labelId ? labelsMap[labelId]?.color : null) ||
-                          editingEntry.labelColorSnapshot ||
-                          '#64748B',
-                        borderColor:
-                          (labelId ? labelsMap[labelId]?.color : null) ||
-                          editingEntry.labelColorSnapshot ||
-                          '#64748B',
-                      }}
-                    >
-                      <Check className="h-3 w-3" />
-                      {(labelId ? labelsMap[labelId]?.name : null) || editingEntry.labelSnapshot}
-                    </span>
-                  )}
+                  editingEntry.labelSnapshots &&
+                  editingEntry.labelSnapshots
+                    .filter((s) => !visibleLabels.some((l) => l.id === s.id))
+                    .map((s) => (
+                      <span
+                        key={s.id}
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold text-white"
+                        style={{
+                          backgroundColor: s.color || '#64748B',
+                          borderColor: s.color || '#64748B',
+                        }}
+                      >
+                        <Check className="h-3 w-3" />
+                        {s.name}
+                      </span>
+                    ))}
 
                 <button
                   type="button"
@@ -636,6 +661,28 @@ export const EntryModal: React.FC = () => {
                       maxLength={28}
                       className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium focus:border-slate-900 focus:outline-none"
                     />
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'out' as const, label: 'Money Out' },
+                        { id: 'in' as const, label: 'Money In' },
+                        { id: 'both' as const, label: 'Both' },
+                      ]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setNewLabelKind(opt.id)}
+                        className={`h-7 rounded-lg text-[10.5px] font-bold transition-colors ${
+                          newLabelKind === opt.id
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-white text-slate-600 ring-1 ring-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex gap-1.5">

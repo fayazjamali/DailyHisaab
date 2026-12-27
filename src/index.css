@@ -8,6 +8,7 @@
     overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    background-color: #f6f8f7;
   }
 
   input[type='number']::-webkit-inner-spin-button,
@@ -42,21 +43,30 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Soft elevated surfaces inspired by clean spatial UI */
+/* EasyKhata-inspired ultra-clean elevated surfaces */
 .surface-card {
-  background: #FFFFFF;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.12);
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 22px -14px rgba(15, 23, 42, 0.1);
 }
 
-.surface-glass {
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+.surface-card-soft {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+}
+
+.surface-nav-pill {
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 8px 30px -6px rgba(15, 23, 42, 0.16), 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+.surface-header-dark {
+  background: linear-gradient(180deg, #0b1210 0%, #111c19 100%);
 }
 
 .surface-hero {
-  background: linear-gradient(145deg, #0F172A 0%, #162238 58%, #102A34 100%);
-  box-shadow: 0 18px 36px -18px rgba(15, 23, 42, 0.45);
+  background: linear-gradient(145deg, #0f172a 0%, #132a24 100%);
+  box-shadow: 0 16px 32px -18px rgba(15, 23, 42, 0.42);
 }
 
 .dir-rtl {
@@ -76,6 +86,6 @@
 
 @media (min-width: 640px) {
   body {
-    background: radial-gradient(circle at 50% 0%, #E7EEF7 0%, #F1F5F9 55%, #E5ECF5 100%);
+    background: radial-gradient(circle at 50% 0%, #e6f2ed 0%, #f1f5f4 55%, #e5ecea 100%);
   }
 }

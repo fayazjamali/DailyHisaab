@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Info, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, DownloadCloud, Info, Loader2, X } from 'lucide-react';
 import { HisaabProvider, useHisaab } from './context/HisaabContext';
 import { SplashScreen } from './components/SplashScreen';
 import { BottomNav } from './components/BottomNav';
@@ -7,41 +7,60 @@ import { EntryModal } from './components/EntryModal';
 import { OpeningAdjustModal } from './components/OpeningAdjustModal';
 import { WhatsAppReportModal } from './components/WhatsAppReportModal';
 import { ExportReceiptModal } from './components/ExportReceiptModal';
-import { UpdateModal } from './components/UpdateModal';
+import { OtaDownloadPhase, UpdateModal } from './components/UpdateModal';
 import { HomeView } from './views/HomeView';
 import { HistoryView } from './views/HistoryView';
 import { CloseDayView } from './views/CloseDayView';
 import { SettingsView } from './views/SettingsView';
-import { OtaUpdateInfo, UpdateService } from './utils/updater';
+import {
+  OtaUpdateInfo,
+  UpdateService,
+  describeUpdateError,
+  formatDownloadSize,
+  formatVersionTag,
+} from './utils/updater';
 
 const AppShell: React.FC = () => {
   const { ready, activeTab, toast, dismissToast, showToast, language } = useHisaab();
   const [minSplashDone, setMinSplashDone] = useState(false);
+
+  // Subtle non-blocking update state: NEVER auto-pops a modal on first launch!
   const [availableUpdate, setAvailableUpdate] = useState<OtaUpdateInfo | null>(null);
-  const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
+  // Background download state (persists even while modal is minimized!)
+  const [dlPhase, setDlPhase] = useState<OtaDownloadPhase>('idle');
+  const [dlPercent, setDlPercent] = useState(0);
+  const [dlError, setDlError] = useState('');
+  const [readyBundleId, setReadyBundleId] = useState<string | null>(null);
+  const modalOpenRef = useRef(false);
+  modalOpenRef.current = updateModalOpen;
+
+  const isUrdu = language === 'ur_roman';
+
   useEffect(() => {
-    const t = setTimeout(() => setMinSplashDone(true), 550);
+    const t = setTimeout(() => setMinSplashDone(true), 450);
     return () => clearTimeout(t);
   }, []);
 
-  // Confirm active bundle healthy immediately on mount so @capgo/capacitor-updater never rolls back
+  // Confirm active bundle healthy immediately on mount
   useEffect(() => {
     void UpdateService.notifyAppReady();
   }, []);
 
-  // Silently check raw version.json from GitHub on launch, reconnect, and foreground resume
+  // Silently check for updates when online — shows only a small clickable notice, never blocks offline use!
   useEffect(() => {
     let active = true;
     const runCheck = () => {
+      if (dlPhase === 'downloading' || dlPhase === 'applying' || dlPhase === 'ready') return;
       void UpdateService.checkForUpdates().then((info) => {
         if (!active || !info) return;
         setAvailableUpdate(info);
       });
     };
 
-    const initialTimer = setTimeout(runCheck, 1500);
+    const initialTimer = setTimeout(runCheck, 1800);
     const onOnline = () => runCheck();
     const onVisibility = () => {
       if (document.visibilityState === 'visible') runCheck();
@@ -55,21 +74,26 @@ const AppShell: React.FC = () => {
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [dlPhase]);
 
   const handleManualUpdateCheck = async () => {
     if (checkingUpdate) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      showToast(
+        isUrdu ? 'Update check karne ke liye internet on karein.' : 'Connect to internet to check for updates.',
+        'info'
+      );
+      return;
+    }
     setCheckingUpdate(true);
     try {
       const info = await UpdateService.checkForUpdates();
       if (info) {
-        setDismissedVersion(null);
         setAvailableUpdate(info);
+        setUpdateModalOpen(true);
       } else {
         showToast(
-          language === 'ur_roman'
-            ? 'App pehle se latest version par hai!'
-            : 'You are on the latest version!',
+          isUrdu ? 'App pehle se latest version par hai!' : 'You are on the latest version!',
           'info'
         );
       }
@@ -78,17 +102,115 @@ const AppShell: React.FC = () => {
     }
   };
 
+  const handleStartDownload = async () => {
+    if (!availableUpdate || dlPhase === 'downloading') return;
+    setDlError('');
+    setDlPercent(0);
+    setDlPhase('downloading');
+    try {
+      const result = await UpdateService.downloadAndApply(
+        availableUpdate,
+        (p) => setDlPercent(p),
+        { applyImmediately: false }
+      );
+      setReadyBundleId(result.bundleId);
+
+      // If modal is still open, apply immediately; if minimized in background, let user tap "Install & Restart"
+      if (modalOpenRef.current) {
+        setDlPhase('applying');
+        await UpdateService.applyDownloadedBundle(result.bundleId);
+      } else {
+        setDlPhase('ready');
+        showToast(
+          isUrdu
+            ? `Update ${formatVersionTag(result.version)} download ho gaya — install karne ke liye tap karein.`
+            : `Update ${formatVersionTag(result.version)} ready! Tap the update bar to restart.`,
+          'success'
+        );
+      }
+    } catch (err) {
+      setDlPhase('error');
+      setDlError(describeUpdateError(err, isUrdu));
+    }
+  };
+
+  const handleApplyReady = async () => {
+    if (!readyBundleId) return;
+    setDlPhase('applying');
+    try {
+      await UpdateService.applyDownloadedBundle(readyBundleId);
+    } catch (err) {
+      setDlPhase('error');
+      setDlError(describeUpdateError(err, isUrdu));
+    }
+  };
+
   const showSplash = !ready || !minSplashDone;
-  const showUpdateModal =
-    Boolean(availableUpdate) && availableUpdate?.version !== dismissedVersion;
+  const sizeLabel = availableUpdate ? formatDownloadSize(availableUpdate.sizeBytes) : '';
 
   return (
     <>
       <SplashScreen visible={showSplash} />
 
-      <div className="mx-auto min-h-[100dvh] w-full max-w-[480px] bg-canvas sm:border-x sm:border-slate-200/80 sm:shadow-xl">
+      <div className="mx-auto min-h-[100dvh] w-full max-w-[480px] bg-[#F6F8F7] sm:border-x sm:border-slate-200/80 sm:shadow-xl">
+        {/* Subtle clickable Update Available notice (never forces a popup on first use!) */}
+        {availableUpdate && !updateModalOpen && (
+          <div className="sticky top-0 z-20 px-3 pt-2 safe-top">
+            <button
+              type="button"
+              onClick={() => setUpdateModalOpen(true)}
+              className={`flex w-full items-center justify-between gap-2 rounded-2xl px-3.5 py-2 text-left text-[11.5px] font-semibold shadow-sm transition-transform active:scale-[0.99] ${
+                dlPhase === 'ready'
+                  ? 'bg-emerald-600 text-white'
+                  : dlPhase === 'downloading'
+                    ? 'bg-slate-900 text-white'
+                    : dlPhase === 'error'
+                      ? 'bg-rose-50 text-rose-800 ring-1 ring-rose-200'
+                      : 'bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200'
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                {dlPhase === 'downloading' ? (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
+                ) : (
+                  <DownloadCloud
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      dlPhase === 'ready'
+                        ? 'text-white'
+                        : dlPhase === 'error'
+                          ? 'text-rose-600'
+                          : 'text-emerald-600'
+                    }`}
+                  />
+                )}
+                <span className="truncate">
+                  {dlPhase === 'downloading'
+                    ? `Downloading ${formatVersionTag(availableUpdate.version)} · ${dlPercent}%${sizeLabel ? ` (${sizeLabel})` : ''}`
+                    : dlPhase === 'ready'
+                      ? `Update ${formatVersionTag(availableUpdate.version)} ready · Tap to restart`
+                      : dlPhase === 'error'
+                        ? `Update failed · Tap to retry`
+                        : `Update available · ${formatVersionTag(availableUpdate.version)}${sizeLabel ? ` (${sizeLabel})` : ''}`}
+                </span>
+              </span>
+              <span className="shrink-0 rounded-full bg-black/10 px-2 py-0.5 text-[10px] font-bold">
+                {dlPhase === 'downloading' ? 'View' : dlPhase === 'ready' ? 'Install' : 'Open'}
+              </span>
+            </button>
+          </div>
+        )}
+
         <main>
-          {activeTab === 'home' && <HomeView />}
+          {activeTab === 'home' && (
+            <HomeView
+              hasUpdate={Boolean(availableUpdate)}
+              checkingUpdate={checkingUpdate}
+              onUpdateIconClick={() => {
+                if (availableUpdate) setUpdateModalOpen(true);
+                else void handleManualUpdateCheck();
+              }}
+            />
+          )}
           {activeTab === 'history' && <HistoryView />}
           {activeTab === 'close' && <CloseDayView />}
           {activeTab === 'settings' && (
@@ -105,16 +227,24 @@ const AppShell: React.FC = () => {
         <WhatsAppReportModal />
         <ExportReceiptModal />
 
-        {showUpdateModal && availableUpdate && (
+        {updateModalOpen && availableUpdate && (
           <UpdateModal
             update={availableUpdate}
-            onDismiss={() => setDismissedVersion(availableUpdate.version)}
+            phase={dlPhase}
+            percent={dlPercent}
+            errorText={dlError}
+            onStartDownload={handleStartDownload}
+            onApplyReady={handleApplyReady}
+            onMinimize={() => setUpdateModalOpen(false)}
+            onClose={() => {
+              if (dlPhase !== 'downloading') setUpdateModalOpen(false);
+            }}
           />
         )}
 
-        {/* Clean Snackbar Toast above docked bottom bar */}
+        {/* Clean Snackbar Toast above floating pill bottom nav */}
         {toast && (
-          <div className="fixed bottom-[82px] left-1/2 z-30 w-[calc(100%-32px)] max-w-[440px] -translate-x-1/2 animate-pop-in pointer-events-none">
+          <div className="fixed bottom-[86px] left-1/2 z-30 w-[calc(100%-32px)] max-w-[440px] -translate-x-1/2 animate-pop-in pointer-events-none">
             <div
               className={`pointer-events-auto flex items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-xs font-semibold text-white shadow-lg ${
                 toast.tone === 'danger'
@@ -126,9 +256,9 @@ const AppShell: React.FC = () => {
             >
               <span className="inline-flex items-center gap-2">
                 {toast.tone === 'success' ? (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
                 ) : (
-                  <Info className="h-4 w-4 text-slate-300" />
+                  <Info className="h-4 w-4 shrink-0 text-slate-300" />
                 )}
                 {toast.text}
               </span>

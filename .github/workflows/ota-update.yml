@@ -73,12 +73,30 @@ jobs:
           npm ci
           npm run build
 
-      - name: Zip dist/ as update.zip
+      - name: Zip dist/ as update.zip and compute SHA-256 checksum
+        env:
+          REPO: ${{ github.repository }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          URL: ${{ steps.meta.outputs.url }}
         run: |
           rm -f update.zip
           (cd dist && zip -r ../update.zip .)
-          cp release-version.json version-release-asset.json
-          mv version-release-asset.json version.json
+          CHECKSUM=$(sha256sum update.zip | awk '{print $1}')
+          SIZE_BYTES=$(stat -c%s update.zip)
+          CHECKSUM="$CHECKSUM" SIZE_BYTES="$SIZE_BYTES" node -e '
+            const fs = require("fs");
+            const base = JSON.parse(fs.readFileSync("release-version.json", "utf8"));
+            const asset = {
+              version: base.version,
+              notes: base.notes,
+              url: base.url,
+              checksum: process.env.CHECKSUM.trim().toLowerCase(),
+              sizeBytes: Number(process.env.SIZE_BYTES)
+            };
+            fs.writeFileSync("version.json", JSON.stringify(asset, null, 2));
+            console.log("Release version.json:", JSON.stringify(asset, null, 2));
+          '
           ls -lh update.zip version.json
 
       - name: Create or update GitHub Release with update.zip

@@ -16,29 +16,114 @@ export function roundMoney(value: number): number {
   return Math.round((Number.isFinite(value) ? value : 0) * 100) / 100;
 }
 
+export interface ResolvedLabelInfo {
+  id: string;
+  name: string;
+  urduName?: string;
+  color: string;
+  isArchivedOrDeleted: boolean;
+}
+
+/**
+ * Returns ALL labels attached to an entry (supports both new multi-label entries
+ * and legacy single-label entries). For Money In entries with no label, returns [].
+ * For Money Out entries with no label, returns [Uncategorized].
+ */
+export function getEntryDisplayLabels(
+  entry: TransactionEntry,
+  labelsMap: Record<string, CustomLabel>
+): ResolvedLabelInfo[] {
+  if (entry.type === 'transfer') return [];
+
+  const result: ResolvedLabelInfo[] = [];
+  const seen = new Set<string>();
+
+  const pushLabel = (info: ResolvedLabelInfo) => {
+    if (seen.has(info.id)) return;
+    seen.add(info.id);
+    result.push(info);
+  };
+
+  if (Array.isArray(entry.labelSnapshots) && entry.labelSnapshots.length > 0) {
+    for (const snap of entry.labelSnapshots) {
+      const live = snap.id ? labelsMap[snap.id] : undefined;
+      if (live) {
+        pushLabel({
+          id: live.id,
+          name: live.name,
+          urduName: live.urduName,
+          color: live.color,
+          isArchivedOrDeleted: live.archived,
+        });
+      } else if (snap.name) {
+        pushLabel({
+          id: snap.id || `hist_${snap.name.toLowerCase().replace(/\s+/g, '_')}`,
+          name: snap.name,
+          urduName: snap.urduName || undefined,
+          color: snap.color || UNCATEGORIZED_COLOR,
+          isArchivedOrDeleted: true,
+        });
+      }
+    }
+  }
+
+  if (Array.isArray(entry.labelIds) && entry.labelIds.length > 0) {
+    for (const lid of entry.labelIds) {
+      if (!lid || seen.has(lid)) continue;
+      const live = labelsMap[lid];
+      if (live) {
+        pushLabel({
+          id: live.id,
+          name: live.name,
+          urduName: live.urduName,
+          color: live.color,
+          isArchivedOrDeleted: live.archived,
+        });
+      }
+    }
+  }
+
+  // Legacy single-label fallback
+  if (result.length === 0) {
+    if (entry.labelId && labelsMap[entry.labelId]) {
+      const lbl = labelsMap[entry.labelId];
+      pushLabel({
+        id: lbl.id,
+        name: lbl.name,
+        urduName: lbl.urduName,
+        color: lbl.color,
+        isArchivedOrDeleted: lbl.archived,
+      });
+    } else if (entry.labelSnapshot) {
+      pushLabel({
+        id: entry.labelId || `hist_${entry.labelSnapshot.toLowerCase().replace(/\s+/g, '_')}`,
+        name: entry.labelSnapshot,
+        urduName: entry.labelUrduSnapshot || undefined,
+        color: entry.labelColorSnapshot || UNCATEGORIZED_COLOR,
+        isArchivedOrDeleted: true,
+      });
+    }
+  }
+
+  if (result.length === 0 && entry.type === 'out') {
+    result.push({
+      id: UNCATEGORIZED_LABEL_ID,
+      name: UNCATEGORIZED_LABEL_NAME,
+      urduName: 'Bina Label',
+      color: UNCATEGORIZED_COLOR,
+      isArchivedOrDeleted: false,
+    });
+  }
+
+  return result;
+}
+
 export function getEntryDisplayLabel(
   entry: TransactionEntry,
   labelsMap: Record<string, CustomLabel>
-): { id: string; name: string; urduName?: string; color: string; isArchivedOrDeleted: boolean } {
-  if (entry.labelId && labelsMap[entry.labelId]) {
-    const lbl = labelsMap[entry.labelId];
-    return {
-      id: lbl.id,
-      name: lbl.name,
-      urduName: lbl.urduName,
-      color: lbl.color,
-      isArchivedOrDeleted: lbl.archived,
-    };
-  }
-  if (entry.labelSnapshot) {
-    return {
-      id: entry.labelId || `hist_${entry.labelSnapshot.toLowerCase().replace(/\s+/g, '_')}`,
-      name: entry.labelSnapshot,
-      urduName: entry.labelUrduSnapshot || undefined,
-      color: entry.labelColorSnapshot || UNCATEGORIZED_COLOR,
-      isArchivedOrDeleted: true,
-    };
-  }
+): ResolvedLabelInfo {
+  const list = getEntryDisplayLabels(entry, labelsMap);
+  if (list.length > 0) return list[0];
   return {
     id: UNCATEGORIZED_LABEL_ID,
     name: UNCATEGORIZED_LABEL_NAME,
@@ -46,6 +131,43 @@ export function getEntryDisplayLabel(
     color: UNCATEGORIZED_COLOR,
     isArchivedOrDeleted: false,
   };
+}
+
+/**
+ * Sorts labels with most recently used first (combines explicit lastUsedAt and historical entries).
+ */
+export function sortLabelsByRecency(
+  labels: CustomLabel[],
+  entries: TransactionEntry[]
+): CustomLabel[] {
+  const lastUsedMs = new Map<string, number>();
+
+  for (const lbl of labels) {
+    if (lbl.lastUsedAt) {
+      const ms = Date.parse(lbl.lastUsedAt);
+      if (Number.isFinite(ms)) lastUsedMs.set(lbl.id, ms);
+    }
+  }
+
+  for (const e of entries) {
+    const ids = new Set<string>();
+    if (e.labelId) ids.add(e.labelId);
+    if (Array.isArray(e.labelIds)) {
+      for (const id of e.labelIds) if (id) ids.add(id);
+    }
+    const ts = Number(e.timestamp) || Date.parse(e.createdAt) || 0;
+    for (const id of ids) {
+      const prev = lastUsedMs.get(id) ?? 0;
+      if (ts > prev) lastUsedMs.set(id, ts);
+    }
+  }
+
+  return [...labels].sort((a, b) => {
+    const aMs = lastUsedMs.get(a.id) ?? 0;
+    const bMs = lastUsedMs.get(b.id) ?? 0;
+    if (aMs !== bMs) return bMs - aMs; // Most recent first!
+    return a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
+  });
 }
 
 function summarizeDayFlows(entriesForDay: TransactionEntry[]) {
@@ -308,8 +430,7 @@ export function computeRangeSummary(
       if (e.wallet === 'dakhal') dakhalIn += amt;
       else accountIn += amt;
 
-      if (e.labelId || e.labelSnapshot) {
-        const info = getEntryDisplayLabel(e, labelsMap);
+      for (const info of getEntryDisplayLabels(e, labelsMap)) {
         const prev = inTotalsMap.get(info.id);
         if (prev) {
           prev.total = roundMoney(prev.total + amt);
@@ -331,22 +452,23 @@ export function computeRangeSummary(
       if (e.wallet === 'dakhal') dakhalOut += amt;
       else accountOut += amt;
 
-      const info = getEntryDisplayLabel(e, labelsMap);
-      const prev = outTotalsMap.get(info.id);
-      if (prev) {
-        prev.total = roundMoney(prev.total + amt);
-        prev.count += 1;
-      } else {
-        outTotalsMap.set(info.id, {
-          id: info.id,
-          name: info.name,
-          urduName: info.urduName,
-          color: info.color,
-          kind: labelsMap[info.id]?.kind ?? 'out',
-          total: roundMoney(amt),
-          count: 1,
-          isHistorical: info.isArchivedOrDeleted,
-        });
+      for (const info of getEntryDisplayLabels(e, labelsMap)) {
+        const prev = outTotalsMap.get(info.id);
+        if (prev) {
+          prev.total = roundMoney(prev.total + amt);
+          prev.count += 1;
+        } else {
+          outTotalsMap.set(info.id, {
+            id: info.id,
+            name: info.name,
+            urduName: info.urduName,
+            color: info.color,
+            kind: labelsMap[info.id]?.kind ?? 'out',
+            total: roundMoney(amt),
+            count: 1,
+            isHistorical: info.isArchivedOrDeleted,
+          });
+        }
       }
     } else if (e.type === 'transfer') {
       transferTotal += amt;
@@ -361,9 +483,8 @@ export function computeRangeSummary(
   const filteredEntries = hasLabelFilter
     ? walletEntries.filter((e) => {
         if (e.type === 'transfer') return false;
-        if (e.type === 'in' && !e.labelId && !e.labelSnapshot) return false;
-        const info = getEntryDisplayLabel(e, labelsMap);
-        return labelSet.has(info.id);
+        const infos = getEntryDisplayLabels(e, labelsMap);
+        return infos.some((info) => labelSet.has(info.id));
       })
     : walletEntries;
 

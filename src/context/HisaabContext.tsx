@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppLanguage,
   BackupPayload,
@@ -8,6 +8,8 @@ import {
   EditAuditItem,
   EntryType,
   ExportReceipt,
+  FolderSyncStatus,
+  LabelSnapshot,
   NavTab,
   OpeningAdjustment,
   TransactionEntry,
@@ -30,18 +32,31 @@ import {
   dbSetMeta,
   loadDatabase,
 } from '../db/indexedDb';
-import { computeDaySnapshot, getEntryDisplayLabel, roundMoney } from '../utils/calculations';
+import {
+  computeDaySnapshot,
+  getEntryDisplayLabels,
+  roundMoney,
+  sortLabelsByRecency,
+} from '../utils/calculations';
 import {
   copyTextSafely,
-  downloadFile,
   escapeCsvCell,
   formatPKR,
   generateId,
   getByteSize,
   getTodayISO,
-  shareFileOrDownload,
   toTimestamp,
 } from '../utils/format';
+import {
+  DATA_FILE_NAME,
+  DATA_FOLDER_LABEL,
+  autoSyncDataFile,
+  getStorageFolderInfo,
+  linkRozKhataDataFolder,
+  readAutoBackupFile,
+  saveExportFile,
+  shareExportFile,
+} from '../utils/storageBridge';
 import { getStrings, UIStrings } from '../utils/i18n';
 import { normalizeWhatsAppPhone } from '../utils/whatsapp';
 
@@ -58,6 +73,7 @@ export interface SaveEntryInput {
   wallet: WalletType;
   toWallet?: WalletType;
   labelId?: string | null;
+  labelIds?: string[];
   description: string;
   date: string;
   time: string;
@@ -77,6 +93,7 @@ interface HisaabContextValue {
   activeLabels: CustomLabel[];
   whatsappContacts: WhatsAppContact[];
   lastBackupAt: string | null;
+  folderSync: FolderSyncStatus;
 
   activeTab: NavTab;
   setActiveTab: (tab: NavTab) => void;
@@ -132,12 +149,21 @@ interface HisaabContextValue {
   addWhatsAppContact: (name: string, rawPhone: string) => Promise<WhatsAppContact | null>;
   deleteWhatsAppContact: (id: string) => Promise<void>;
   exportBackupJson: (mode?: 'download' | 'share' | 'copy') => Promise<void>;
-  exportTransactionsCsv: (rows: TransactionEntry[], filenameSuffix?: string) => void;
+  exportTransactionsCsv: (rows: TransactionEntry[], filenameSuffix?: string) => Promise<void>;
   importBackupJson: (payload: BackupPayload) => Promise<void>;
+  syncDataFolderNow: () => Promise<boolean>;
+  linkDataFolder: () => Promise<{ linked: boolean; restoredCount?: number }>;
+  restoreFromDataFolder: () => Promise<boolean>;
   resetAllData: () => Promise<void>;
 }
 
 const HisaabContext = createContext<HisaabContextValue | null>(null);
+
+function isValidBackupPayload(raw: unknown): raw is BackupPayload {
+  if (!raw || typeof raw !== 'object') return false;
+  const p = raw as BackupPayload;
+  return Boolean(p.data && Array.isArray(p.data.entries) && Array.isArray(p.data.labels));
+}
 
 export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [ready, setReady] = useState(false);
@@ -147,6 +173,16 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [labels, setLabels] = useState<CustomLabel[]>([]);
   const [whatsappContacts, setWhatsappContacts] = useState<WhatsAppContact[]>([]);
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
+  const [folderSync, setFolderSync] = useState<FolderSyncStatus>({
+    isNative: false,
+    folderPath: DATA_FOLDER_LABEL,
+    dataFile: DATA_FILE_NAME,
+    humanPath: `Internal Storage → Documents → RozKhata Data → ${DATA_FILE_NAME}`,
+    linked: false,
+    lastSyncedAt: null,
+    lastSizeBytes: null,
+    syncError: null,
+  });
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayISO());
@@ -163,6 +199,8 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [exportReceipt, setExportReceipt] = useState<ExportReceipt | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
+  const skipFirstAutoSyncRef = useRef(true);
+
   const t = useMemo(() => getStrings(language), [language]);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
@@ -170,22 +208,51 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setToast({ id, text, tone });
     setTimeout(() => {
       setToast((prev) => (prev?.id === id ? null : prev));
-    }, 2600);
+    }, 2800);
   }, []);
 
   const dismissToast = useCallback(() => setToast(null), []);
 
   useEffect(() => {
     let mounted = true;
-    loadDatabase()
-      .then((db) => {
+    Promise.all([loadDatabase(), getStorageFolderInfo()])
+      .then(async ([db, info]) => {
         if (!mounted) return;
-        setEntries(db.entries);
-        setDailyRecords(db.dailyRecords);
-        setLabels(db.labels);
-        setWhatsappContacts(db.whatsappContacts);
-        setLanguageState(db.language);
-        setLastBackupAt(db.lastBackupAt);
+        let currentDb = db;
+
+        // Fresh install auto-restore: if local DB has zero entries and rozkhata-data.json exists, restore it automatically!
+        if (info.isNative && db.entries.length === 0 && Object.keys(db.dailyRecords).length === 0) {
+          const existing = await readAutoBackupFile();
+          if (existing.found && existing.content) {
+            try {
+              const parsed = JSON.parse(existing.content);
+              if (isValidBackupPayload(parsed) && parsed.data.entries.length > 0) {
+                currentDb = await dbReplaceAll(parsed.data);
+                if (mounted) {
+                  showToast(`Restored ${currentDb.entries.length} entries from RozKhata Data folder!`);
+                }
+              }
+            } catch {
+              // Ignore corrupt file silently
+            }
+          }
+        }
+
+        if (!mounted) return;
+        setEntries(currentDb.entries);
+        setDailyRecords(currentDb.dailyRecords);
+        setLabels(currentDb.labels);
+        setWhatsappContacts(currentDb.whatsappContacts);
+        setLanguageState(currentDb.language);
+        setLastBackupAt(currentDb.lastBackupAt);
+        setFolderSync((prev) => ({
+          ...prev,
+          isNative: info.isNative,
+          folderPath: info.folderPath,
+          dataFile: info.dataFile,
+          humanPath: info.humanPath,
+          linked: info.linked,
+        }));
         setReady(true);
       })
       .catch(() => {
@@ -195,7 +262,50 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [showToast]);
+
+  const buildBackupJsonString = useCallback(() => {
+    const nowIso = new Date().toISOString();
+    const payload: BackupPayload = {
+      app: 'RozKhata',
+      schemaVersion: 2,
+      exportedAt: nowIso,
+      poweredBy: 'Fayaz Jamali',
+      data: {
+        entries,
+        dailyRecords: Object.values(dailyRecords),
+        labels,
+        whatsappContacts,
+        language,
+        lastBackupAt: lastBackupAt || nowIso,
+      },
+    };
+    return { payload, jsonStr: JSON.stringify(payload, null, 2), nowIso };
+  }, [dailyRecords, entries, labels, language, lastBackupAt, whatsappContacts]);
+
+  // Continuously keep Documents/RozKhata Data/rozkhata-data.json updated offline on Android
+  useEffect(() => {
+    if (!ready || !folderSync.isNative) return;
+    const delay = skipFirstAutoSyncRef.current ? 400 : 1200;
+    skipFirstAutoSyncRef.current = false;
+
+    const timer = setTimeout(() => {
+      const { jsonStr, nowIso } = buildBackupJsonString();
+      void autoSyncDataFile(jsonStr).then((res) => {
+        if (!res) return;
+        setFolderSync((prev) => ({
+          ...prev,
+          linked: res.linkedFolder || prev.linked,
+          humanPath: res.location || prev.humanPath,
+          lastSyncedAt: nowIso,
+          lastSizeBytes: res.sizeBytes,
+          syncError: null,
+        }));
+      });
+    }, delay);
+
+    return () => clearTimeout(timer);
+  }, [ready, folderSync.isNative, entries, dailyRecords, labels, whatsappContacts, language, buildBackupJsonString]);
 
   const setLanguage = useCallback(
     async (lang: AppLanguage) => {
@@ -212,12 +322,10 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return map;
   }, [labels]);
 
+  // Recent-first priority everywhere! Most recently used label appears #1, 2nd #2, etc.
   const activeLabels = useMemo(
-    () =>
-      labels
-        .filter((l) => !l.archived)
-        .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)),
-    [labels]
+    () => sortLabelsByRecency(labels.filter((l) => !l.archived), entries),
+    [entries, labels]
   );
 
   const getDaySnapshot = useCallback(
@@ -323,10 +431,67 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nowIso = new Date().toISOString();
       const amount = roundMoney(input.amount);
       const supportsLabel = input.type !== 'transfer';
-      const labelObj = supportsLabel && input.labelId ? labelsMap[input.labelId] : null;
       const existing = input.id ? entries.find((e) => e.id === input.id) : undefined;
       const isDateClosed = Boolean(dailyRecords[input.date]?.isClosed);
       const wasOldDateClosed = existing ? Boolean(dailyRecords[existing.date]?.isClosed) : false;
+
+      // Resolve multi-label list (backward compatible with legacy single labelId)
+      const requestedIds: string[] = supportsLabel
+        ? Array.from(
+            new Set(
+              (Array.isArray(input.labelIds) && input.labelIds.length > 0
+                ? input.labelIds
+                : input.labelId
+                  ? [input.labelId]
+                  : []
+              ).filter(Boolean)
+            )
+          )
+        : [];
+
+      const resolvedSnapshots: LabelSnapshot[] = [];
+      const resolvedLiveIds: string[] = [];
+      const existingSnapMap = new Map<string, LabelSnapshot>();
+      if (existing?.labelSnapshots) {
+        for (const s of existing.labelSnapshots) existingSnapMap.set(s.id, s);
+      }
+
+      for (const lid of requestedIds) {
+        const live = labelsMap[lid];
+        if (live) {
+          resolvedLiveIds.push(live.id);
+          resolvedSnapshots.push({
+            id: live.id,
+            name: live.name,
+            urduName: live.urduName ?? null,
+            color: live.color,
+          });
+        } else {
+          const hist = existingSnapMap.get(lid);
+          if (hist) resolvedSnapshots.push(hist);
+        }
+      }
+
+      // Preserve deleted legacy label snapshot if editing without changing labels
+      if (
+        supportsLabel &&
+        resolvedSnapshots.length === 0 &&
+        existing &&
+        !existing.labelId &&
+        existing.labelSnapshot &&
+        (!input.labelIds || input.labelIds.length === 0) &&
+        !input.labelId
+      ) {
+        resolvedSnapshots.push({
+          id: `hist_${existing.labelSnapshot.toLowerCase().replace(/\s+/g, '_')}`,
+          name: existing.labelSnapshot,
+          urduName: existing.labelUrduSnapshot ?? null,
+          color: existing.labelColorSnapshot || '#64748B',
+        });
+      }
+
+      const primarySnap = resolvedSnapshots[0] ?? null;
+      const primaryLiveId = resolvedLiveIds[0] ?? null;
 
       const editHistory: EditAuditItem[] = existing?.editHistory ? [...existing.editHistory] : [];
       if (existing) {
@@ -337,8 +502,10 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (existing.type === 'transfer' && existing.toWallet !== input.toWallet) {
           changes.push(`To ${existing.toWallet} → ${input.toWallet}`);
         }
-        if (existing.labelId !== (labelObj?.id ?? null)) {
-          changes.push(`Label ${existing.labelSnapshot || 'None'} → ${labelObj?.name || 'Uncategorized'}`);
+        const prevNames = existing.labelSnapshots?.map((s) => s.name).join(', ') || existing.labelSnapshot || 'None';
+        const nextNames = resolvedSnapshots.map((s) => s.name).join(', ') || 'None';
+        if (prevNames !== nextNames) {
+          changes.push(`Labels ${prevNames} → ${nextNames}`);
         }
         if (existing.date !== input.date || existing.time !== input.time) {
           changes.push(`${existing.date} ${existing.time} → ${input.date} ${input.time}`);
@@ -353,7 +520,6 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
       }
 
-      const keepDeletedSnapshot = Boolean(existing && existing.labelId === null && !input.labelId);
       const record: TransactionEntry = {
         id: existing?.id || generateId('ent'),
         type: input.type,
@@ -363,19 +529,12 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           input.type === 'transfer'
             ? input.toWallet ?? (input.wallet === 'dakhal' ? 'account' : 'dakhal')
             : undefined,
-        labelId: supportsLabel ? (labelObj?.id ?? null) : null,
-        labelSnapshot:
-          supportsLabel
-            ? labelObj?.name ?? (keepDeletedSnapshot ? existing?.labelSnapshot ?? null : input.labelId ? existing?.labelSnapshot ?? null : null)
-            : null,
-        labelUrduSnapshot:
-          supportsLabel
-            ? labelObj?.urduName ?? (keepDeletedSnapshot ? existing?.labelUrduSnapshot ?? null : input.labelId ? existing?.labelUrduSnapshot ?? null : null)
-            : null,
-        labelColorSnapshot:
-          supportsLabel
-            ? labelObj?.color ?? (keepDeletedSnapshot ? existing?.labelColorSnapshot ?? null : input.labelId ? existing?.labelColorSnapshot ?? null : null)
-            : null,
+        labelId: supportsLabel ? primaryLiveId : null,
+        labelSnapshot: supportsLabel ? (primarySnap?.name ?? null) : null,
+        labelUrduSnapshot: supportsLabel ? (primarySnap?.urduName ?? null) : null,
+        labelColorSnapshot: supportsLabel ? (primarySnap?.color ?? null) : null,
+        labelIds: supportsLabel ? resolvedLiveIds : [],
+        labelSnapshots: supportsLabel ? resolvedSnapshots : [],
         description: input.description.trim(),
         date: input.date,
         time: input.time,
@@ -391,6 +550,23 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const next = existing ? prev.map((e) => (e.id === record.id ? record : e)) : [record, ...prev];
         return next.sort((a, b) => b.timestamp - a.timestamp);
       });
+
+      // Update lastUsedAt on every selected label so recent labels stay #1, #2, etc.
+      if (resolvedLiveIds.length > 0) {
+        const updatedLabelList: CustomLabel[] = [];
+        for (const lid of resolvedLiveIds) {
+          const live = labelsMap[lid];
+          if (live) {
+            const bumped: CustomLabel = { ...live, lastUsedAt: nowIso, updatedAt: nowIso };
+            updatedLabelList.push(bumped);
+            await dbPutLabel(bumped);
+          }
+        }
+        if (updatedLabelList.length > 0) {
+          const bumpedMap = new Map(updatedLabelList.map((l) => [l.id, l]));
+          setLabels((prev) => prev.map((l) => bumpedMap.get(l.id) ?? l));
+        }
+      }
 
       if (isDateClosed) await markClosedDayModified(input.date);
       if (existing && wasOldDateClosed && existing.date !== input.date) {
@@ -594,14 +770,24 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await dbPutLabel(updated);
       setLabels((prev) => prev.map((l) => (l.id === id ? updated : l)));
 
-      const impacted = entries.filter((e) => e.labelId === id);
+      const impacted = entries.filter(
+        (e) => e.labelId === id || (Array.isArray(e.labelIds) && e.labelIds.includes(id))
+      );
       if (impacted.length > 0) {
-        const synced = impacted.map((e) => ({
-          ...e,
-          labelSnapshot: trimmed,
-          labelUrduSnapshot: cleanUrdu ?? null,
-          labelColorSnapshot: color,
-        }));
+        const synced = impacted.map((e) => {
+          const nextSnaps = Array.isArray(e.labelSnapshots)
+            ? e.labelSnapshots.map((s) =>
+                s.id === id ? { ...s, name: trimmed, urduName: cleanUrdu ?? null, color } : s
+              )
+            : e.labelSnapshots;
+          return {
+            ...e,
+            labelSnapshot: e.labelId === id ? trimmed : e.labelSnapshot,
+            labelUrduSnapshot: e.labelId === id ? (cleanUrdu ?? null) : e.labelUrduSnapshot,
+            labelColorSnapshot: e.labelId === id ? color : e.labelColorSnapshot,
+            labelSnapshots: nextSnaps,
+          };
+        });
         await dbPutEntriesBulk(synced);
         const syncedMap = new Map(synced.map((e) => [e.id, e]));
         setEntries((prev) => prev.map((e) => syncedMap.get(e.id) ?? e));
@@ -632,15 +818,32 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (id: string) => {
       const existing = labelsMap[id];
       if (!existing) return;
-      const impacted = entries.filter((e) => e.labelId === id);
+      const impacted = entries.filter(
+        (e) =>
+          e.labelId === id ||
+          (Array.isArray(e.labelIds) && e.labelIds.includes(id)) ||
+          (Array.isArray(e.labelSnapshots) && e.labelSnapshots.some((s) => s.id === id))
+      );
       if (impacted.length > 0) {
-        const updatedEntries = impacted.map((e) => ({
-          ...e,
-          labelId: null,
-          labelSnapshot: existing.name,
-          labelUrduSnapshot: existing.urduName ?? null,
-          labelColorSnapshot: existing.color,
-        }));
+        const updatedEntries = impacted.map((e) => {
+          const nextIds = Array.isArray(e.labelIds) ? e.labelIds.filter((lid) => lid !== id) : e.labelIds;
+          const nextSnaps = Array.isArray(e.labelSnapshots)
+            ? e.labelSnapshots.map((s) =>
+                s.id === id
+                  ? { ...s, name: existing.name, urduName: existing.urduName ?? null, color: existing.color }
+                  : s
+              )
+            : e.labelSnapshots;
+          return {
+            ...e,
+            labelId: e.labelId === id ? null : e.labelId,
+            labelSnapshot: e.labelId === id ? existing.name : e.labelSnapshot,
+            labelUrduSnapshot: e.labelId === id ? (existing.urduName ?? null) : e.labelUrduSnapshot,
+            labelColorSnapshot: e.labelId === id ? existing.color : e.labelColorSnapshot,
+            labelIds: nextIds,
+            labelSnapshots: nextSnaps,
+          };
+        });
         await dbPutEntriesBulk(updatedEntries);
         const map = new Map(updatedEntries.map((e) => [e.id, e]));
         setEntries((prev) => prev.map((e) => map.get(e.id) ?? e));
@@ -701,31 +904,13 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const exportBackupJson = useCallback(
     async (mode: 'download' | 'share' | 'copy' = 'download') => {
-      const nowIso = new Date().toISOString();
-      const payload: BackupPayload = {
-        app: 'RozKhata',
-        schemaVersion: 2,
-        exportedAt: nowIso,
-        poweredBy: 'Fayaz Jamali',
-        data: {
-          entries,
-          dailyRecords: Object.values(dailyRecords),
-          labels,
-          whatsappContacts,
-          language,
-          lastBackupAt: nowIso,
-        },
-      };
-      const jsonStr = JSON.stringify(payload, null, 2);
+      const { jsonStr, nowIso } = buildBackupJsonString();
       const filename = `RozKhata-backup-${getTodayISO()}.json`;
       const sizeBytes = getByteSize(jsonStr);
       const rangeLabel = getDateRangeLabel(entries);
 
       let actualMethod: ExportReceipt['method'] = mode;
-      let locationHint =
-        language === 'ur_roman'
-          ? `Phone → Files → Downloads → ${filename}`
-          : `Device → Files → Downloads → ${filename}`;
+      let locationHint = `Internal Storage → Documents → RozKhata Data → ${filename}`;
 
       if (mode === 'copy') {
         const ok = await copyTextSafely(jsonStr);
@@ -739,23 +924,21 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             : 'Copied to clipboard — paste into your own WhatsApp or Notes to keep safe.';
       } else if (mode === 'share') {
         try {
-          actualMethod = await shareFileOrDownload(
+          const shared = await shareExportFile(
             jsonStr,
             filename,
             'application/json',
             'RozKhata Backup'
           );
-          if (actualMethod === 'share') {
-            locationHint =
-              language === 'ur_roman'
-                ? 'Aap ne jahan share kiya (Google Drive / WhatsApp / Files), wahan mehfooz hai.'
-                : 'Saved wherever you shared it (Google Drive, WhatsApp, or Files app).';
-          }
+          actualMethod = shared.method;
+          locationHint = shared.location;
         } catch {
           return;
         }
       } else {
-        downloadFile(jsonStr, filename, 'application/json');
+        const saved = await saveExportFile(jsonStr, filename, 'application/json');
+        actualMethod = saved.method;
+        locationHint = saved.location;
       }
 
       await dbSetMeta('lastBackupAt', nowIso);
@@ -771,11 +954,11 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         locationHint,
       });
     },
-    [dailyRecords, entries, getDateRangeLabel, labels, language, showToast, whatsappContacts]
+    [buildBackupJsonString, entries, getDateRangeLabel, language, showToast]
   );
 
   const exportTransactionsCsv = useCallback(
-    (rows: TransactionEntry[], filenameSuffix?: string) => {
+    async (rows: TransactionEntry[], filenameSuffix?: string) => {
       const headers = [
         'Date',
         'Time',
@@ -783,15 +966,15 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         'Wallet',
         'To Wallet',
         'Amount (PKR)',
-        'Label (English)',
-        'Label (Urdu)',
+        'Labels (English)',
+        'Labels (Urdu)',
         'Description',
         'Edited',
       ];
       const sorted = [...rows].sort((a, b) => b.timestamp - a.timestamp);
       const lines = [headers.join(',')];
       for (const e of sorted) {
-        const lbl = e.type === 'out' ? getEntryDisplayLabel(e, labelsMap) : null;
+        const lbls = e.type !== 'transfer' ? getEntryDisplayLabels(e, labelsMap) : [];
         lines.push(
           [
             escapeCsvCell(e.date),
@@ -800,8 +983,8 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             escapeCsvCell(e.wallet === 'dakhal' ? 'Dakhal' : 'Account'),
             escapeCsvCell(e.toWallet ? (e.toWallet === 'dakhal' ? 'Dakhal' : 'Account') : ''),
             escapeCsvCell(e.amount),
-            escapeCsvCell(lbl?.name ?? ''),
-            escapeCsvCell(lbl?.urduName ?? ''),
+            escapeCsvCell(lbls.map((l) => l.name).join(' | ')),
+            escapeCsvCell(lbls.map((l) => l.urduName || '').filter(Boolean).join(' | ')),
             escapeCsvCell(e.description),
             escapeCsvCell(e.editHistory && e.editHistory.length > 0 ? 'Yes' : 'No'),
           ].join(',')
@@ -810,7 +993,7 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const csv = lines.join('\n');
       const suffix = filenameSuffix ? `-${filenameSuffix}` : `-${getTodayISO()}`;
       const filename = `RozKhata-entries${suffix}.csv`;
-      downloadFile(csv, filename, 'text/csv;charset=utf-8;');
+      const saved = await saveExportFile(csv, filename, 'text/csv;charset=utf-8;');
 
       setExportReceipt({
         filename,
@@ -819,14 +1002,11 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         sizeBytes: getByteSize(csv),
         entryCount: sorted.length,
         dateRangeLabel: getDateRangeLabel(sorted),
-        method: 'download',
-        locationHint:
-          language === 'ur_roman'
-            ? `Phone → Files → Downloads → ${filename}`
-            : `Device → Files → Downloads → ${filename}`,
+        method: saved.method,
+        locationHint: saved.location,
       });
     },
-    [getDateRangeLabel, labelsMap, language]
+    [getDateRangeLabel, labelsMap]
   );
 
   const importBackupJson = useCallback(
@@ -846,6 +1026,88 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [language, showToast]
   );
+
+  const syncDataFolderNow = useCallback(async (): Promise<boolean> => {
+    const { jsonStr, nowIso } = buildBackupJsonString();
+    const res = await autoSyncDataFile(jsonStr);
+    if (!res) {
+      showToast(
+        folderSync.isNative
+          ? 'Could not write RozKhata Data folder'
+          : 'Auto folder sync runs inside the Android APK',
+        folderSync.isNative ? 'danger' : 'info'
+      );
+      return false;
+    }
+    setFolderSync((prev) => ({
+      ...prev,
+      linked: res.linkedFolder || prev.linked,
+      humanPath: res.location || prev.humanPath,
+      lastSyncedAt: nowIso,
+      lastSizeBytes: res.sizeBytes,
+      syncError: null,
+    }));
+    showToast('Synced RozKhata Data/rozkhata-data.json');
+    return true;
+  }, [buildBackupJsonString, folderSync.isNative, showToast]);
+
+  const linkDataFolder = useCallback(async (): Promise<{ linked: boolean; restoredCount?: number }> => {
+    const res = await linkRozKhataDataFolder();
+    if (!res.linked) return { linked: false };
+
+    let restoredCount: number | undefined;
+    if (res.hasExistingData && res.content) {
+      try {
+        const parsed = JSON.parse(res.content);
+        if (isValidBackupPayload(parsed) && parsed.data.entries.length > 0 && entries.length === 0) {
+          const next = await dbReplaceAll(parsed.data);
+          setEntries(next.entries);
+          setDailyRecords(next.dailyRecords);
+          setLabels(next.labels);
+          setWhatsappContacts(next.whatsappContacts);
+          setLanguageState(next.language);
+          setLastBackupAt(next.lastBackupAt);
+          restoredCount = next.entries.length;
+        }
+      } catch {
+        // Ignore invalid JSON
+      }
+    }
+
+    const info = await getStorageFolderInfo();
+    setFolderSync((prev) => ({ ...prev, linked: true, humanPath: info.humanPath }));
+    showToast(
+      restoredCount
+        ? `Folder linked & restored ${restoredCount} entries!`
+        : 'RozKhata Data folder linked!'
+    );
+    return { linked: true, restoredCount };
+  }, [entries.length, showToast]);
+
+  const restoreFromDataFolder = useCallback(async (): Promise<boolean> => {
+    const existing = await readAutoBackupFile();
+    if (!existing.found || !existing.content) {
+      showToast(
+        language === 'ur_roman'
+          ? 'RozKhata Data folder mein file nahi mili. Link Folder ya Import Backup use karein.'
+          : 'No rozkhata-data.json found yet. Use Link Folder or Import Backup.',
+        'info'
+      );
+      return false;
+    }
+    try {
+      const parsed = JSON.parse(existing.content);
+      if (!isValidBackupPayload(parsed)) {
+        showToast('Invalid rozkhata-data.json format', 'danger');
+        return false;
+      }
+      await importBackupJson(parsed);
+      return true;
+    } catch {
+      showToast('Could not read rozkhata-data.json', 'danger');
+      return false;
+    }
+  }, [importBackupJson, language, showToast]);
 
   const resetAllData = useCallback(async () => {
     const next = await dbResetAll();
@@ -871,6 +1133,7 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     activeLabels,
     whatsappContacts,
     lastBackupAt,
+    folderSync,
     activeTab,
     setActiveTab,
     selectedDate,
@@ -915,6 +1178,9 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     exportBackupJson,
     exportTransactionsCsv,
     importBackupJson,
+    syncDataFolderNow,
+    linkDataFolder,
+    restoreFromDataFolder,
     resetAllData,
   };
 

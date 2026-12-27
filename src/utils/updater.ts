@@ -6,6 +6,7 @@ export const GITHUB_REPO = 'DailyHisaab';
 export const GITHUB_REPO_PATH = `${GITHUB_OWNER}/${GITHUB_REPO}`;
 export const RAW_VERSION_JSON_URL = `https://raw.githubusercontent.com/${GITHUB_REPO_PATH}/main/version.json`;
 export const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO_PATH}/releases/latest`;
+export const LATEST_VERSION_ASSET_URL = `https://github.com/${GITHUB_REPO_PATH}/releases/latest/download/version.json`;
 
 // Separate OTA metadata keys — never touch DailyHisaab's IndexedDB or ledger storage!
 export const BUNDLE_VERSION_STORAGE_KEY = 'dailyhisaab_bundle_version';
@@ -20,6 +21,8 @@ export interface OtaUpdateInfo {
   version: string;
   notes: string[];
   url: string;
+  checksum?: string;
+  sizeBytes?: number;
   releaseUrl?: string;
 }
 
@@ -36,11 +39,16 @@ interface VersionJsonPayload {
   version?: string;
   notes?: string[] | string;
   url?: string;
+  checksum?: string;
+  sizeBytes?: number;
+  size?: number;
   releaseUrl?: string;
 }
 
 interface GitHubReleaseAsset {
   name: string;
+  size?: number;
+  digest?: string; // e.g. "sha256:abcdef..."
   browser_download_url: string;
 }
 
@@ -58,6 +66,22 @@ export function normalizeVersion(v: string): string {
 export function formatVersionTag(v: string): string {
   const clean = normalizeVersion(v);
   return clean ? `v${clean}` : 'v1.0.0';
+}
+
+export function formatDownloadSize(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb < 100 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function normalizeSha256(raw?: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.trim().replace(/^sha256:/i, '').toLowerCase();
+  if (/^[a-f0-9]{64}$/.test(cleaned)) return cleaned;
+  return undefined;
 }
 
 /**
@@ -131,21 +155,60 @@ function normalizeNotes(raw: unknown): string[] {
   return [];
 }
 
+async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 15000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Converts low-level native download errors into clear, actionable messages.
+ */
+export function describeUpdateError(err: unknown, isUrdu: boolean): string {
+  const msg = String(err instanceof Error ? err.message : err ?? '').toLowerCase();
+  if (msg.includes('checksum')) {
+    return isUrdu
+      ? 'Is update mein security checksum missing hai. Naya APK install karein ya dobara try karein.'
+      : 'Update verification checksum is missing or invalid. Please retry once the release finishes publishing.';
+  }
+  if (msg.includes('insufficient_disk_space') || msg.includes('space')) {
+    return isUrdu
+      ? 'Phone mein storage kam hai. Thori jagah khali kar ke dobara try karein.'
+      : 'Not enough storage space on your phone to download this update.';
+  }
+  if (msg.includes('timeout') || msg.includes('abort')) {
+    return isUrdu
+      ? 'Internet slow hone ki wajah se ruk gaya. Background mein dobara koshish karein.'
+      : 'Slow connection timed out. Tap Retry to resume where it stopped.';
+  }
+  if (msg.includes('network') || msg.includes('connect') || msg.includes('resolve')) {
+    return isUrdu
+      ? 'Internet connect nahi ho raha. Wi-Fi ya Mobile Data check karein.'
+      : 'Could not reach GitHub. Please check Wi-Fi or mobile data and retry.';
+  }
+  return isUrdu
+    ? 'Update download nahi hua. Internet check kar ke dobara koshish karein.'
+    : `Download failed (${String(err instanceof Error ? err.message : 'network error').slice(0, 72)}). Tap Retry.`;
+}
+
 /**
  * Self-hosted OTA UpdateService powered by GitHub Releases & @capgo/capacitor-updater.
- * Never wipes or touches DailyHisaab's IndexedDB or localStorage ledger entries.
+ * - Uses SHA-256 checksum (required by @capgo/capacitor-updater v6+)
+ * - Displays download size (KB / MB)
+ * - Uses Android WorkManager with HTTP Range resume so slow connections & minimized background downloads succeed
+ * - Never wipes or touches IndexedDB / localStorage ledger entries
  */
 export const UpdateService = {
-  /**
-   * Call immediately when the app mounts so @capgo/capacitor-updater marks the active
-   * bundle as healthy and does not automatically roll back or crash-loop.
-   */
   async notifyAppReady(): Promise<BundleState> {
     if (Capacitor.isNativePlatform()) {
       try {
         await CapacitorUpdater.notifyAppReady();
       } catch {
-        // Never block app startup if native plugin call fails
+        // Never block app startup
       }
 
       try {
@@ -156,7 +219,6 @@ export const UpdateService = {
 
         if (activeId !== 'builtin' && activeVer && activeVer !== 'builtin') {
           writeKey(BUNDLE_VERSION_STORAGE_KEY, normalizeVersion(activeVer));
-          // Ensure user can always roll back at least to the built-in APK bundle
           if (!readKey(PREV_BUNDLE_ID_KEY)) {
             writeKey(PREV_BUNDLE_ID_KEY, 'builtin');
             writeKey(PREV_BUNDLE_VERSION_KEY, BUILTIN_APP_VERSION);
@@ -177,9 +239,6 @@ export const UpdateService = {
     return UpdateService.getBundleState();
   },
 
-  /**
-   * Returns current & previous saved bundle metadata for Settings UI.
-   */
   async getBundleState(): Promise<BundleState> {
     const isNative = Capacitor.isNativePlatform();
     let currentBundleId = readKey(ACTIVE_BUNDLE_ID_KEY) || 'builtin';
@@ -207,7 +266,6 @@ export const UpdateService = {
           (b) => b.id && b.id !== 'builtin' && b.id !== currentBundleId
         );
 
-        // Validate saved previous bundle still exists on disk
         if (previousBundleId && previousBundleId !== 'builtin') {
           const found = downloadedBundles.find((b) => b.id === previousBundleId);
           if (!found) {
@@ -218,7 +276,6 @@ export const UpdateService = {
           }
         }
 
-        // If running a downloaded OTA bundle and no previous saved bundle exists, offer built-in rollback
         if (!previousBundleId && currentBundleId !== 'builtin') {
           if (downloadedBundles.length > 0) {
             const latestPrior = downloadedBundles[downloadedBundles.length - 1];
@@ -230,14 +287,11 @@ export const UpdateService = {
           }
         }
       } catch {
-        // Keep cached localStorage state cleanly
+        // Keep cached metadata cleanly
       }
     }
 
-    const canRollback =
-      isNative &&
-      currentBundleId !== 'builtin' &&
-      Boolean(previousBundleId || currentBundleId !== 'builtin');
+    const canRollback = isNative && currentBundleId !== 'builtin';
 
     return {
       currentVersion,
@@ -250,8 +304,8 @@ export const UpdateService = {
   },
 
   /**
-   * Fetches raw version.json from GitHub main (with fallback to Releases API).
-   * Silently returns null when offline so the app never blocks.
+   * Checks GitHub Releases API (preferred: returns exact byte size + SHA-256 digest!)
+   * and version.json asset / raw main version.json. Never blocks offline users.
    */
   async checkForUpdates(): Promise<OtaUpdateInfo | null> {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -261,54 +315,91 @@ export const UpdateService = {
     let remoteVersion = '';
     let notes: string[] = [];
     let zipUrl = '';
+    let checksum: string | undefined;
+    let sizeBytes: number | undefined;
     let releaseUrl: string | undefined;
 
-    // 1. Primary: fetch raw version.json directly from GitHub repo main branch
+    // 1. Primary: GitHub Releases latest API (provides asset size in bytes & SHA-256 digest directly)
     try {
-      const res = await fetch(`${RAW_VERSION_JSON_URL}?t=${Date.now()}`, {
-        cache: 'no-store',
-      });
-      if (res.ok) {
-        const payload = (await res.json()) as VersionJsonPayload;
-        if (payload.version) remoteVersion = normalizeVersion(String(payload.version));
-        notes = normalizeNotes(payload.notes);
-        if (payload.url) zipUrl = String(payload.url).trim();
-        if (payload.releaseUrl) releaseUrl = String(payload.releaseUrl).trim();
-      }
-    } catch {
-      // Fall through to GitHub Releases API fallback
-    }
-
-    // 2. Fallback: GitHub Releases latest API (also provides update.zip asset URL if raw url omitted)
-    if (!remoteVersion || !zipUrl) {
-      try {
-        const relRes = await fetch(LATEST_RELEASE_API, {
+      const relRes = await fetchWithTimeout(
+        `${LATEST_RELEASE_API}?t=${Date.now()}`,
+        {
           headers: { Accept: 'application/vnd.github+json' },
           cache: 'no-store',
-        });
-        if (relRes.ok) {
-          const release = (await relRes.json()) as GitHubReleaseResponse;
-          const assets = Array.isArray(release.assets) ? release.assets : [];
-          if (!remoteVersion && release.tag_name) {
-            remoteVersion = normalizeVersion(release.tag_name);
-          }
-          if (!releaseUrl && release.html_url) {
-            releaseUrl = release.html_url;
-          }
-          if (!zipUrl) {
-            const zipAsset = assets.find(
-              (a) => a.name === 'update.zip' || a.name === 'dist.zip'
-            );
-            if (zipAsset?.browser_download_url) {
-              zipUrl = zipAsset.browser_download_url;
+        },
+        15000
+      );
+      if (relRes.ok) {
+        const release = (await relRes.json()) as GitHubReleaseResponse;
+        const assets = Array.isArray(release.assets) ? release.assets : [];
+        if (release.tag_name) remoteVersion = normalizeVersion(release.tag_name);
+        if (release.html_url) releaseUrl = release.html_url;
+        if (release.body) notes = normalizeNotes(release.body);
+
+        const zipAsset = assets.find((a) => a.name === 'update.zip' || a.name === 'dist.zip');
+        if (zipAsset) {
+          zipUrl = zipAsset.browser_download_url;
+          if (typeof zipAsset.size === 'number' && zipAsset.size > 0) sizeBytes = zipAsset.size;
+          checksum = normalizeSha256(zipAsset.digest);
+        }
+
+        // Also read the release's attached version.json if checksum/notes/size missing
+        const verAsset = assets.find((a) => a.name === 'version.json');
+        if (verAsset && (!checksum || !sizeBytes || notes.length === 0)) {
+          try {
+            const vaRes = await fetchWithTimeout(verAsset.browser_download_url, { cache: 'no-store' }, 12000);
+            if (vaRes.ok) {
+              const vp = (await vaRes.json()) as VersionJsonPayload;
+              if (!remoteVersion && vp.version) remoteVersion = normalizeVersion(String(vp.version));
+              if (!checksum) checksum = normalizeSha256(vp.checksum);
+              if (!sizeBytes && typeof (vp.sizeBytes ?? vp.size) === 'number') {
+                sizeBytes = vp.sizeBytes ?? vp.size;
+              }
+              if (notes.length === 0) notes = normalizeNotes(vp.notes);
+              if (!zipUrl && vp.url) zipUrl = String(vp.url).trim();
             }
+          } catch {
+            // Optional enrichment failed
           }
-          if (notes.length === 0 && release.body) {
-            notes = normalizeNotes(release.body);
+        }
+      }
+    } catch {
+      // Fall through to raw version.json
+    }
+
+    // 2. Fallback: raw version.json from main branch (works even if GitHub API is rate-limited)
+    if (!remoteVersion || !zipUrl || !checksum) {
+      try {
+        const res = await fetchWithTimeout(`${RAW_VERSION_JSON_URL}?t=${Date.now()}`, { cache: 'no-store' }, 12000);
+        if (res.ok) {
+          const payload = (await res.json()) as VersionJsonPayload;
+          if (!remoteVersion && payload.version) remoteVersion = normalizeVersion(String(payload.version));
+          if (notes.length === 0) notes = normalizeNotes(payload.notes);
+          if (!zipUrl && payload.url) zipUrl = String(payload.url).trim();
+          if (!checksum) checksum = normalizeSha256(payload.checksum);
+          if (!sizeBytes && typeof (payload.sizeBytes ?? payload.size) === 'number') {
+            sizeBytes = payload.sizeBytes ?? payload.size;
+          }
+          if (!releaseUrl && payload.releaseUrl) releaseUrl = String(payload.releaseUrl).trim();
+        }
+      } catch {
+        // Offline or unreachable
+      }
+    }
+
+    // 3. Final fallback for release asset version.json
+    if (!checksum && remoteVersion) {
+      try {
+        const res = await fetchWithTimeout(`${LATEST_VERSION_ASSET_URL}?t=${Date.now()}`, { cache: 'no-store' }, 10000);
+        if (res.ok) {
+          const payload = (await res.json()) as VersionJsonPayload;
+          checksum = normalizeSha256(payload.checksum);
+          if (!sizeBytes && typeof (payload.sizeBytes ?? payload.size) === 'number') {
+            sizeBytes = payload.sizeBytes ?? payload.size;
           }
         }
       } catch {
-        // Offline or rate-limited
+        // Ignore
       }
     }
 
@@ -329,6 +420,8 @@ export const UpdateService = {
         version: remoteVersion,
         notes: notes.length > 0 ? notes : [`RozKhata ${formatVersionTag(remoteVersion)} improvements.`],
         url: zipUrl,
+        checksum,
+        sizeBytes,
         releaseUrl,
       };
     }
@@ -337,18 +430,31 @@ export const UpdateService = {
   },
 
   /**
-   * Downloads update.zip, records current bundle as previous for safe rollback,
-   * and switches via CapacitorUpdater.set({ id: bundle.id }) without touching user data.
+   * Downloads update.zip via Android WorkManager (supports slow connections, HTTP Range resume,
+   * and keeps running even when the app is minimized).
+   * Requires SHA-256 checksum on @capgo/capacitor-updater v6+.
    */
   async downloadAndApply(
     update: OtaUpdateInfo,
-    onProgress?: (percent: number) => void
-  ): Promise<void> {
+    onProgress?: (percent: number) => void,
+    options?: { applyImmediately?: boolean }
+  ): Promise<{ bundleId: string; version: string }> {
     if (!Capacitor.isNativePlatform()) {
       throw new Error('Live OTA updates apply inside the installed Android APK.');
     }
 
-    // Record currently running bundle so user can roll back later if needed
+    let checksum = normalizeSha256(update.checksum);
+    // If checksum wasn't loaded during the initial check, do one fresh quick fetch before failing
+    if (!checksum) {
+      const fresh = await UpdateService.checkForUpdates();
+      checksum = normalizeSha256(fresh?.checksum);
+      if (fresh?.sizeBytes && !update.sizeBytes) update.sizeBytes = fresh.sizeBytes;
+    }
+    if (!checksum) {
+      throw new Error('Checksum required for secure OTA download.');
+    }
+
+    // Record currently running bundle so rollback can restore it safely
     let priorId = 'builtin';
     let priorVersion = getCurrentBundleVersion();
     try {
@@ -373,6 +479,7 @@ export const UpdateService = {
       const bundle = await CapacitorUpdater.download({
         url: update.url,
         version: normalizeVersion(update.version),
+        checksum,
       });
 
       writeKey(PREV_BUNDLE_ID_KEY, priorId);
@@ -380,7 +487,10 @@ export const UpdateService = {
       writeKey(ACTIVE_BUNDLE_ID_KEY, bundle.id);
       writeKey(BUNDLE_VERSION_STORAGE_KEY, normalizeVersion(update.version));
 
-      await CapacitorUpdater.set({ id: bundle.id });
+      if (options?.applyImmediately !== false) {
+        await CapacitorUpdater.set({ id: bundle.id });
+      }
+      return { bundleId: bundle.id, version: normalizeVersion(update.version) };
     } finally {
       if (removeListener) {
         await removeListener().catch(() => undefined);
@@ -388,11 +498,11 @@ export const UpdateService = {
     }
   },
 
-  /**
-   * Switches back to the previous saved bundle (or resets to the built-in APK bundle),
-   * deletes the faulty downloaded bundle, and reloads cleanly.
-   * Local IndexedDB and localStorage ledger entries stay completely untouched.
-   */
+  async applyDownloadedBundle(bundleId: string): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+    await CapacitorUpdater.set({ id: bundleId });
+  },
+
   async rollbackToPrevious(): Promise<{ restoredVersion: string }> {
     if (!Capacitor.isNativePlatform()) {
       throw new Error('Rollback is only available inside the installed Android APK.');
@@ -418,20 +528,17 @@ export const UpdateService = {
       writeKey(BUNDLE_VERSION_STORAGE_KEY, BUILTIN_APP_VERSION);
     }
 
-    // Clear previous pointer so user doesn't loop onto the deleted bundle
     writeKey(PREV_BUNDLE_ID_KEY, null);
     writeKey(PREV_BUNDLE_VERSION_KEY, null);
 
-    // Delete the faulty downloaded bundle from disk
     if (faultyId && faultyId !== 'builtin') {
       try {
         await CapacitorUpdater.delete({ id: faultyId });
       } catch {
-        // Non-fatal if OS/plugin already pruned the bundle
+        // Non-fatal
       }
     }
 
-    // Ensure WebView reloads if native set()/reset() hasn't already restarted it
     setTimeout(() => {
       window.location.reload();
     }, 350);
@@ -440,7 +547,6 @@ export const UpdateService = {
   },
 };
 
-// Named convenience exports
 export const notifyAppReadyAndSyncVersion = UpdateService.notifyAppReady;
 export const checkForOtaUpdate = UpdateService.checkForUpdates;
 export const downloadAndApplyOtaUpdate = UpdateService.downloadAndApply;
