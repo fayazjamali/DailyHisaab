@@ -152,17 +152,56 @@ interface HisaabContextValue {
   exportTransactionsCsv: (rows: TransactionEntry[], filenameSuffix?: string) => Promise<void>;
   importBackupJson: (payload: BackupPayload) => Promise<void>;
   syncDataFolderNow: () => Promise<boolean>;
-  linkDataFolder: () => Promise<{ linked: boolean; restoredCount?: number }>;
+  linkDataFolder: () => Promise<{ linked: boolean; restoredCount?: number; existingBackup?: BackupPayload }>;
   restoreFromDataFolder: () => Promise<boolean>;
   resetAllData: () => Promise<void>;
 }
 
 const HisaabContext = createContext<HisaabContextValue | null>(null);
 
+export function parseBackupPayload(rawText: string): BackupPayload | null {
+  try {
+    const cleaned = rawText.replace(/^\uFEFF/, '').trim();
+    if (!cleaned) return null;
+    const raw = JSON.parse(cleaned) as Record<string, unknown>;
+    if (!raw || typeof raw !== 'object') return null;
+
+    // Support standard { app, schemaVersion, data: { entries, labels, ... } }
+    // AND fallback flat { entries, dailyRecords, labels } format
+    const rawData = (raw.data && typeof raw.data === 'object' ? raw.data : raw) as Record<string, unknown>;
+    if (!Array.isArray(rawData.entries)) return null;
+
+    const dailyRecords = Array.isArray(rawData.dailyRecords)
+      ? rawData.dailyRecords
+      : rawData.dailyRecords && typeof rawData.dailyRecords === 'object'
+        ? Object.values(rawData.dailyRecords as Record<string, DailyRecord>)
+        : [];
+
+    return {
+      app: raw.app === 'DailyHisaab' ? 'DailyHisaab' : 'RozKhata',
+      schemaVersion: raw.schemaVersion === 1 ? 1 : 2,
+      exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : new Date().toISOString(),
+      poweredBy: 'Fayaz Jamali',
+      data: {
+        entries: rawData.entries as TransactionEntry[],
+        dailyRecords: dailyRecords as DailyRecord[],
+        labels: Array.isArray(rawData.labels) ? (rawData.labels as CustomLabel[]) : [],
+        whatsappContacts: Array.isArray(rawData.whatsappContacts)
+          ? (rawData.whatsappContacts as WhatsAppContact[])
+          : [],
+        language: rawData.language === 'ur_roman' ? 'ur_roman' : 'en',
+        lastBackupAt: typeof rawData.lastBackupAt === 'string' ? rawData.lastBackupAt : undefined,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 function isValidBackupPayload(raw: unknown): raw is BackupPayload {
   if (!raw || typeof raw !== 'object') return false;
   const p = raw as BackupPayload;
-  return Boolean(p.data && Array.isArray(p.data.entries) && Array.isArray(p.data.labels));
+  return Boolean(p.data && Array.isArray(p.data.entries));
 }
 
 export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -932,13 +971,28 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           );
           actualMethod = shared.method;
           locationHint = shared.location;
-        } catch {
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          showToast(
+            language === 'ur_roman' ? 'Backup share nahi ho saka' : 'Could not share backup file',
+            'danger'
+          );
           return;
         }
       } else {
-        const saved = await saveExportFile(jsonStr, filename, 'application/json');
-        actualMethod = saved.method;
-        locationHint = saved.location;
+        try {
+          const saved = await saveExportFile(jsonStr, filename, 'application/json');
+          actualMethod = saved.method;
+          locationHint = saved.location;
+        } catch (err) {
+          showToast(
+            language === 'ur_roman'
+              ? 'Backup file save nahi hui — Share ya Copy try karein'
+              : `Could not save backup (${err instanceof Error ? err.message : 'storage error'})`,
+            'danger'
+          );
+          return;
+        }
       }
 
       await dbSetMeta('lastBackupAt', nowIso);
@@ -993,20 +1047,24 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const csv = lines.join('\n');
       const suffix = filenameSuffix ? `-${filenameSuffix}` : `-${getTodayISO()}`;
       const filename = `RozKhata-entries${suffix}.csv`;
-      const saved = await saveExportFile(csv, filename, 'text/csv;charset=utf-8;');
+      try {
+        const saved = await saveExportFile(csv, filename, 'text/csv');
 
-      setExportReceipt({
-        filename,
-        kind: 'csv',
-        exportedAt: new Date().toISOString(),
-        sizeBytes: getByteSize(csv),
-        entryCount: sorted.length,
-        dateRangeLabel: getDateRangeLabel(sorted),
-        method: saved.method,
-        locationHint: saved.location,
-      });
+        setExportReceipt({
+          filename,
+          kind: 'csv',
+          exportedAt: new Date().toISOString(),
+          sizeBytes: getByteSize(csv),
+          entryCount: sorted.length,
+          dateRangeLabel: getDateRangeLabel(sorted),
+          method: saved.method,
+          locationHint: saved.location,
+        });
+      } catch {
+        showToast(language === 'ur_roman' ? 'CSV export nahi ho saka' : 'Could not export CSV file', 'danger');
+      }
     },
-    [getDateRangeLabel, labelsMap]
+    [getDateRangeLabel, labelsMap, language, showToast]
   );
 
   const importBackupJson = useCallback(
@@ -1030,10 +1088,10 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const syncDataFolderNow = useCallback(async (): Promise<boolean> => {
     const { jsonStr, nowIso } = buildBackupJsonString();
     const res = await autoSyncDataFile(jsonStr);
-    if (!res) {
+    if (!res || !res.ok) {
       showToast(
         folderSync.isNative
-          ? 'Could not write RozKhata Data folder'
+          ? res?.error || 'Could not write RozKhata Data folder — tap Link Folder'
           : 'Auto folder sync runs inside the Android APK',
         folderSync.isNative ? 'danger' : 'info'
       );
@@ -1047,19 +1105,24 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       lastSizeBytes: res.sizeBytes,
       syncError: null,
     }));
-    showToast('Synced RozKhata Data/rozkhata-data.json');
+    showToast(`Synced to ${res.location || 'RozKhata Data/rozkhata-data.json'}`);
     return true;
   }, [buildBackupJsonString, folderSync.isNative, showToast]);
 
-  const linkDataFolder = useCallback(async (): Promise<{ linked: boolean; restoredCount?: number }> => {
+  const linkDataFolder = useCallback(async (): Promise<{
+    linked: boolean;
+    restoredCount?: number;
+    existingBackup?: BackupPayload;
+  }> => {
     const res = await linkRozKhataDataFolder();
     if (!res.linked) return { linked: false };
 
     let restoredCount: number | undefined;
+    let existingBackup: BackupPayload | undefined;
     if (res.hasExistingData && res.content) {
-      try {
-        const parsed = JSON.parse(res.content);
-        if (isValidBackupPayload(parsed) && parsed.data.entries.length > 0 && entries.length === 0) {
+      const parsed = parseBackupPayload(res.content);
+      if (parsed && parsed.data.entries.length > 0) {
+        if (entries.length === 0) {
           const next = await dbReplaceAll(parsed.data);
           setEntries(next.entries);
           setDailyRecords(next.dailyRecords);
@@ -1068,20 +1131,22 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setLanguageState(next.language);
           setLastBackupAt(next.lastBackupAt);
           restoredCount = next.entries.length;
+        } else {
+          existingBackup = parsed;
         }
-      } catch {
-        // Ignore invalid JSON
       }
     }
 
     const info = await getStorageFolderInfo();
-    setFolderSync((prev) => ({ ...prev, linked: true, humanPath: info.humanPath }));
-    showToast(
-      restoredCount
-        ? `Folder linked & restored ${restoredCount} entries!`
-        : 'RozKhata Data folder linked!'
-    );
-    return { linked: true, restoredCount };
+    setFolderSync((prev) => ({ ...prev, linked: true, humanPath: info.humanPath, syncError: null }));
+    if (!existingBackup) {
+      showToast(
+        restoredCount
+          ? `Folder linked & restored ${restoredCount} entries!`
+          : 'RozKhata Data folder linked!'
+      );
+    }
+    return { linked: true, restoredCount, existingBackup };
   }, [entries.length, showToast]);
 
   const restoreFromDataFolder = useCallback(async (): Promise<boolean> => {
@@ -1089,24 +1154,19 @@ export const HisaabProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!existing.found || !existing.content) {
       showToast(
         language === 'ur_roman'
-          ? 'RozKhata Data folder mein file nahi mili. Link Folder ya Import Backup use karein.'
-          : 'No rozkhata-data.json found yet. Use Link Folder or Import Backup.',
+          ? 'RozKhata Data folder mein file nahi mili. Link Folder ya Restore Backup (.json) use karein.'
+          : 'No rozkhata-data.json found yet. Use Link Folder or Restore Backup (.json).',
         'info'
       );
       return false;
     }
-    try {
-      const parsed = JSON.parse(existing.content);
-      if (!isValidBackupPayload(parsed)) {
-        showToast('Invalid rozkhata-data.json format', 'danger');
-        return false;
-      }
-      await importBackupJson(parsed);
-      return true;
-    } catch {
-      showToast('Could not read rozkhata-data.json', 'danger');
+    const parsed = parseBackupPayload(existing.content);
+    if (!parsed || !isValidBackupPayload(parsed)) {
+      showToast('Invalid rozkhata-data.json format', 'danger');
       return false;
     }
+    await importBackupJson(parsed);
+    return true;
   }, [importBackupJson, language, showToast]);
 
   const resetAllData = useCallback(async () => {

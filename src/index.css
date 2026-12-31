@@ -8,7 +8,8 @@
     overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
-    background-color: #f6f8f7;
+    background-color: #f5f6f8;
+    color: #141518;
   }
 
   input[type='number']::-webkit-inner-spin-button,
@@ -43,30 +44,37 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* EasyKhata-inspired ultra-clean elevated surfaces */
+/* Minimalist Neobank-inspired clean surfaces */
 .surface-card {
   background: #ffffff;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 22px -14px rgba(15, 23, 42, 0.1);
+  border: 1px solid #eaecef;
+  box-shadow: 0 1px 2px rgba(20, 21, 24, 0.02);
 }
 
 .surface-card-soft {
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+  background: #ffffff;
+  border: 1px solid #edf0f4;
 }
 
 .surface-nav-pill {
   background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  box-shadow: 0 8px 30px -6px rgba(15, 23, 42, 0.16), 0 1px 3px rgba(15, 23, 42, 0.06);
+  border: 1px solid rgba(226, 230, 238, 0.9);
+  box-shadow: 0 10px 30px -8px rgba(20, 21, 24, 0.14), 0 1px 3px rgba(20, 21, 24, 0.04);
 }
 
-.surface-header-dark {
-  background: linear-gradient(180deg, #0b1210 0%, #111c19 100%);
+.surface-wallet-lime {
+  background: linear-gradient(135deg, #d4f868 0%, #c1ee4c 100%);
+}
+
+.surface-wallet-dark {
+  background: linear-gradient(145deg, #1b1d22 0%, #141518 100%);
 }
 
 .surface-hero {
-  background: linear-gradient(145deg, #0f172a 0%, #132a24 100%);
-  box-shadow: 0 16px 32px -18px rgba(15, 23, 42, 0.42);
+  background: #141518;
+  box-shadow: 0 12px 28px -16px rgba(20, 21, 24, 0.36);
 }
 
 .dir-rtl {
@@ -86,6 +94,6 @@
 
 @media (min-width: 640px) {
   body {
-    background: radial-gradient(circle at 50% 0%, #e6f2ed 0%, #f1f5f4 55%, #e5ecea 100%);
+    background: #ebedf2;
   }
 }

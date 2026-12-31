@@ -8,13 +8,14 @@
   "android": {
     "allowMixedContent": false,
     "captureInput": true,
-    "backgroundColor": "#000000"
+    "backgroundColor": "#F5F6F8"
   },
   "plugins": {
     "CapacitorUpdater": {
       "autoUpdate": false,
       "autoDeletePrevious": false,
       "responseTimeout": 120,
+      "http3": false,
       "statsUrl": ""
     }
   }

@@ -371,25 +371,34 @@ export async function dbSetMeta(key: string, value: string | boolean): Promise<v
 }
 
 export async function dbReplaceAll(payload: BackupPayload['data']): Promise<LoadedDatabase> {
-  const cleanEntries = (payload.entries ?? []).map((e) => ({
+  const cleanEntries = (Array.isArray(payload.entries) ? payload.entries : []).map((e) => ({
     ...e,
     id: e.id || generateId('ent'),
     amount: Number(e.amount) || 0,
   }));
+  const rawLabels = Array.isArray(payload.labels) && payload.labels.length > 0
+    ? payload.labels
+    : createDefaultLabels();
   const cleanLabels = backfillDefaultLabelMeta(
-    (payload.labels ?? []).map((l, idx) => ({
+    rawLabels.map((l, idx) => ({
       ...l,
       id: l.id || generateId('lbl'),
       sortOrder: typeof l.sortOrder === 'number' ? l.sortOrder : idx,
       archived: Boolean(l.archived),
     }))
   );
-  const cleanContacts = (payload.whatsappContacts ?? []).map((c) => ({
+  const cleanContacts = (Array.isArray(payload.whatsappContacts) ? payload.whatsappContacts : []).map((c) => ({
     ...c,
     id: c.id || generateId('wa'),
   }));
   const dailyMap: Record<string, DailyRecord> = {};
-  for (const rec of payload.dailyRecords ?? []) {
+  const rawDaily = payload.dailyRecords as unknown;
+  const dailyList: DailyRecord[] = Array.isArray(rawDaily)
+    ? rawDaily
+    : rawDaily && typeof rawDaily === 'object'
+      ? Object.values(rawDaily as Record<string, DailyRecord>)
+      : [];
+  for (const rec of dailyList) {
     if (rec && rec.date) dailyMap[rec.date] = rec;
   }
   const language: AppLanguage = payload.language === 'ur_roman' ? 'ur_roman' : 'en';

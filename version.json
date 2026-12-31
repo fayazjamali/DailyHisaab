@@ -1,11 +1,11 @@
 {
-  "version": "1.0.2",
+  "version": "1.0.3",
   "notes": [
-    "Fixed OTA live updates with SHA-256 verification, MB size display, and background download for slow internet & Wi-Fi.",
-    "Added automatic offline Android folder backup (Documents/RozKhata Data/rozkhata-data.json) plus working JSON/CSV export & share.",
-    "EasyKhata-inspired minimalist UI with hide/show balance eye toggle, search bar, and floating pill navigation.",
-    "Select multiple labels on both Money In and Money Out, with most recently used labels shown first.",
-    "Added direct WhatsApp contact button for Developer Fayaz Jamali (0307-2466124)."
+    "Renamed repository to RozKhata and redesigned UI with a clean, minimalist high-contrast layout.",
+    "Center + button now fans out Money In, Money Go, and Transfer with smooth spring animation.",
+    "Compact top balance & wallet cards so the transaction list is visible right away, with Money Came, Money Gone, and Account filters.",
+    "Tap any entry to expand full details and access the Edit button without jumping straight to edit.",
+    "Fixed Android backup save & restore, keyboard positioning above inputs with full suggestions, and reliable OTA updates."
   ],
-  "url": "https://github.com/fayazjamali/DailyHisaab/releases/download/v1.0.2/update.zip"
+  "url": "https://github.com/fayazjamali/RozKhata/releases/download/v1.0.3/update.zip"
 }

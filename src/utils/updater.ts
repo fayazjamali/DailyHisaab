@@ -2,20 +2,20 @@ import { Capacitor } from '@capacitor/core';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 
 export const GITHUB_OWNER = 'fayazjamali';
-export const GITHUB_REPO = 'DailyHisaab';
+export const GITHUB_REPO = 'RozKhata';
 export const GITHUB_REPO_PATH = `${GITHUB_OWNER}/${GITHUB_REPO}`;
 export const RAW_VERSION_JSON_URL = `https://raw.githubusercontent.com/${GITHUB_REPO_PATH}/main/version.json`;
 export const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO_PATH}/releases/latest`;
 export const LATEST_VERSION_ASSET_URL = `https://github.com/${GITHUB_REPO_PATH}/releases/latest/download/version.json`;
 
-// Separate OTA metadata keys — never touch DailyHisaab's IndexedDB or ledger storage!
+// Separate OTA metadata keys — never touch RozKhata's IndexedDB or ledger storage!
 export const BUNDLE_VERSION_STORAGE_KEY = 'dailyhisaab_bundle_version';
 export const ACTIVE_BUNDLE_ID_KEY = 'dailyhisaab_active_bundle_id';
 export const PREV_BUNDLE_VERSION_KEY = 'dailyhisaab_prev_bundle_version';
 export const PREV_BUNDLE_ID_KEY = 'dailyhisaab_prev_bundle_id';
 
 export const BUILTIN_APP_VERSION =
-  (import.meta.env.VITE_APP_VERSION as string | undefined)?.trim().replace(/^v/i, '') || '1.0.0';
+  (import.meta.env.VITE_APP_VERSION as string | undefined)?.trim().replace(/^v/i, '') || '1.0.3';
 
 export interface OtaUpdateInfo {
   version: string;
@@ -65,7 +65,7 @@ export function normalizeVersion(v: string): string {
 
 export function formatVersionTag(v: string): string {
   const clean = normalizeVersion(v);
-  return clean ? `v${clean}` : 'v1.0.0';
+  return clean ? `v${clean}` : 'v1.0.3';
 }
 
 export function formatDownloadSize(bytes?: number): string {
@@ -165,25 +165,44 @@ async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs =
   }
 }
 
+async function clearLingeringServiceWorkers(): Promise<void> {
+  if (typeof window === 'undefined' || !Capacitor.isNativePlatform()) return;
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
 /**
  * Converts low-level native download errors into clear, actionable messages.
  */
 export function describeUpdateError(err: unknown, isUrdu: boolean): string {
   const msg = String(err instanceof Error ? err.message : err ?? '').toLowerCase();
+  if (msg.includes('cancel')) {
+    return isUrdu ? 'Update download cancel kar diya gaya.' : 'Update download cancelled.';
+  }
   if (msg.includes('checksum')) {
     return isUrdu
-      ? 'Is update mein security checksum missing hai. Naya APK install karein ya dobara try karein.'
-      : 'Update verification checksum is missing or invalid. Please retry once the release finishes publishing.';
+      ? 'Is update mein security checksum missing hai. Direct APK download karein ya dobara try karein.'
+      : 'Update verification checksum is missing or invalid. Retry or download APK directly.';
   }
   if (msg.includes('insufficient_disk_space') || msg.includes('space')) {
     return isUrdu
       ? 'Phone mein storage kam hai. Thori jagah khali kar ke dobara try karein.'
       : 'Not enough storage space on your phone to download this update.';
   }
-  if (msg.includes('timeout') || msg.includes('abort')) {
+  if (msg.includes('stall') || msg.includes('timeout') || msg.includes('abort')) {
     return isUrdu
-      ? 'Internet slow hone ki wajah se ruk gaya. Background mein dobara koshish karein.'
-      : 'Slow connection timed out. Tap Retry to resume where it stopped.';
+      ? 'Download ruk gaya tha (slow net). Retry dabayein ya neeche se APK download karein.'
+      : 'Download stalled on slow connection. Tap Retry or download APK directly below.';
   }
   if (msg.includes('network') || msg.includes('connect') || msg.includes('resolve')) {
     return isUrdu
@@ -191,20 +210,17 @@ export function describeUpdateError(err: unknown, isUrdu: boolean): string {
       : 'Could not reach GitHub. Please check Wi-Fi or mobile data and retry.';
   }
   return isUrdu
-    ? 'Update download nahi hua. Internet check kar ke dobara koshish karein.'
+    ? 'Update download nahi hua. Retry dabayein ya APK direct install karein.'
     : `Download failed (${String(err instanceof Error ? err.message : 'network error').slice(0, 72)}). Tap Retry.`;
 }
 
 /**
  * Self-hosted OTA UpdateService powered by GitHub Releases & @capgo/capacitor-updater.
- * - Uses SHA-256 checksum (required by @capgo/capacitor-updater v6+)
- * - Displays download size (KB / MB)
- * - Uses Android WorkManager with HTTP Range resume so slow connections & minimized background downloads succeed
- * - Never wipes or touches IndexedDB / localStorage ledger entries
  */
 export const UpdateService = {
   async notifyAppReady(): Promise<BundleState> {
     if (Capacitor.isNativePlatform()) {
+      await clearLingeringServiceWorkers();
       try {
         await CapacitorUpdater.notifyAppReady();
       } catch {
@@ -263,7 +279,7 @@ export const UpdateService = {
         }
 
         const downloadedBundles = (listRes?.bundles ?? []).filter(
-          (b) => b.id && b.id !== 'builtin' && b.id !== currentBundleId
+          (b) => b.id && b.id !== 'builtin' && b.id !== currentBundleId && b.status !== 'error'
         );
 
         if (previousBundleId && previousBundleId !== 'builtin') {
@@ -304,8 +320,7 @@ export const UpdateService = {
   },
 
   /**
-   * Checks GitHub Releases API (preferred: returns exact byte size + SHA-256 digest!)
-   * and version.json asset / raw main version.json. Never blocks offline users.
+   * Checks GitHub Releases API + release version.json + raw main version.json.
    */
   async checkForUpdates(): Promise<OtaUpdateInfo | null> {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -319,7 +334,7 @@ export const UpdateService = {
     let sizeBytes: number | undefined;
     let releaseUrl: string | undefined;
 
-    // 1. Primary: GitHub Releases latest API (provides asset size in bytes & SHA-256 digest directly)
+    // 1. Primary: GitHub Releases latest API
     try {
       const relRes = await fetchWithTimeout(
         `${LATEST_RELEASE_API}?t=${Date.now()}`,
@@ -343,7 +358,6 @@ export const UpdateService = {
           checksum = normalizeSha256(zipAsset.digest);
         }
 
-        // Also read the release's attached version.json if checksum/notes/size missing
         const verAsset = assets.find((a) => a.name === 'version.json');
         if (verAsset && (!checksum || !sizeBytes || notes.length === 0)) {
           try {
@@ -367,7 +381,7 @@ export const UpdateService = {
       // Fall through to raw version.json
     }
 
-    // 2. Fallback: raw version.json from main branch (works even if GitHub API is rate-limited)
+    // 2. Fallback: raw version.json from main branch
     if (!remoteVersion || !zipUrl || !checksum) {
       try {
         const res = await fetchWithTimeout(`${RAW_VERSION_JSON_URL}?t=${Date.now()}`, { cache: 'no-store' }, 12000);
@@ -387,10 +401,10 @@ export const UpdateService = {
       }
     }
 
-    // 3. Final fallback for release asset version.json
+    // 3. Final fallback: release asset version.json
     if (!checksum && remoteVersion) {
       try {
-        const res = await fetchWithTimeout(`${LATEST_VERSION_ASSET_URL}?t=${Date.now()}`, { cache: 'no-store' }, 10000);
+        const res = await fetchWithTimeout(`${LATEST_VERSION_ASSET_URL}?t=${Date.now()}`, { cache: 'no-store' }, 12000);
         if (res.ok) {
           const payload = (await res.json()) as VersionJsonPayload;
           checksum = normalizeSha256(payload.checksum);
@@ -429,22 +443,42 @@ export const UpdateService = {
     return null;
   },
 
+  async cleanupStuckBundles(): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+    try {
+      const cur = await CapacitorUpdater.current();
+      const curId = cur?.bundle?.id || 'builtin';
+      const list = await CapacitorUpdater.list();
+      for (const b of list?.bundles ?? []) {
+        if (!b.id || b.id === 'builtin' || b.id === curId) continue;
+        if (b.status === 'downloading' || b.status === 'error' || b.status === 'deleted') {
+          await CapacitorUpdater.delete({ id: b.id }).catch(() => undefined);
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  },
+
   /**
-   * Downloads update.zip via Android WorkManager (supports slow connections, HTTP Range resume,
-   * and keeps running even when the app is minimized).
-   * Requires SHA-256 checksum on @capgo/capacitor-updater v6+.
+   * Downloads update.zip cleanly with stall detection, failed-event tracking,
+   * and optional cancellation so downloads NEVER remain stuck at 5%.
    */
   async downloadAndApply(
     update: OtaUpdateInfo,
     onProgress?: (percent: number) => void,
-    options?: { applyImmediately?: boolean }
+    options?: { applyImmediately?: boolean; signal?: AbortSignal }
   ): Promise<{ bundleId: string; version: string }> {
     if (!Capacitor.isNativePlatform()) {
       throw new Error('Live OTA updates apply inside the installed Android APK.');
     }
 
+    const targetVersion = normalizeVersion(update.version);
+
+    // Clean any previously aborted/stuck downloads before starting
+    await UpdateService.cleanupStuckBundles();
+
     let checksum = normalizeSha256(update.checksum);
-    // If checksum wasn't loaded during the initial check, do one fresh quick fetch before failing
     if (!checksum) {
       const fresh = await UpdateService.checkForUpdates();
       checksum = normalizeSha256(fresh?.checksum);
@@ -454,12 +488,101 @@ export const UpdateService = {
       throw new Error('Checksum required for secure OTA download.');
     }
 
-    // Record currently running bundle so rollback can restore it safely
+    // Check if this version was already cleanly downloaded & waiting
+    try {
+      const existingList = await CapacitorUpdater.list();
+      const alreadyReady = (existingList?.bundles ?? []).find(
+        (b) => b.version === targetVersion && (b.status === 'success' || b.status === 'pending')
+      );
+      if (alreadyReady?.id) {
+        onProgress?.(100);
+        if (options?.applyImmediately !== false) {
+          await UpdateService.applyDownloadedBundle(alreadyReady.id, targetVersion);
+        }
+        return { bundleId: alreadyReady.id, version: targetVersion };
+      }
+    } catch {
+      // Proceed with fresh download
+    }
+
+    const handles: Array<{ remove: () => Promise<void> }> = [];
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const resetStallTimer = (rejectFn: (e: Error) => void) => {
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        rejectFn(new Error('Download stalled — connection timeout'));
+      }, 35000);
+    };
+
+    try {
+      const downloadPromise = new Promise<{ id: string }>((resolve, reject) => {
+        let settled = false;
+        const fail = (err: Error) => {
+          if (settled) return;
+          settled = true;
+          if (stallTimer) clearTimeout(stallTimer);
+          void UpdateService.cleanupStuckBundles();
+          reject(err);
+        };
+
+        if (options?.signal) {
+          if (options.signal.aborted) {
+            fail(new Error('cancelled'));
+            return;
+          }
+          options.signal.addEventListener('abort', () => fail(new Error('cancelled')), { once: true });
+        }
+
+        resetStallTimer(fail);
+
+        void CapacitorUpdater.addListener('download', (event) => {
+          if (settled) return;
+          resetStallTimer(fail);
+          onProgress?.(Math.max(0, Math.min(100, Math.round(event.percent ?? 0))));
+        }).then((h) => handles.push(h));
+
+        void CapacitorUpdater.addListener('downloadFailed', (event) => {
+          fail(new Error(`Download failed for ${event.version || targetVersion}`));
+        }).then((h) => handles.push(h));
+
+        CapacitorUpdater.download({
+          url: update.url,
+          version: targetVersion,
+          checksum,
+        })
+          .then((bundle) => {
+            if (settled) return;
+            settled = true;
+            if (stallTimer) clearTimeout(stallTimer);
+            resolve(bundle);
+          })
+          .catch((err) => {
+            fail(err instanceof Error ? err : new Error(String(err)));
+          });
+      });
+
+      const bundle = await downloadPromise;
+      onProgress?.(100);
+
+      if (options?.applyImmediately !== false) {
+        await UpdateService.applyDownloadedBundle(bundle.id, targetVersion);
+      }
+      return { bundleId: bundle.id, version: targetVersion };
+    } finally {
+      if (stallTimer) clearTimeout(stallTimer);
+      await Promise.all(handles.map((h) => h.remove().catch(() => undefined)));
+    }
+  },
+
+  async applyDownloadedBundle(bundleId: string, version?: string): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+
     let priorId = 'builtin';
     let priorVersion = getCurrentBundleVersion();
     try {
       const cur = await CapacitorUpdater.current();
-      if (cur?.bundle?.id) priorId = cur.bundle.id;
+      if (cur?.bundle?.id && cur.bundle.id !== bundleId) priorId = cur.bundle.id;
       if (priorId !== 'builtin' && cur?.bundle?.version && cur.bundle.version !== 'builtin') {
         priorVersion = normalizeVersion(cur.bundle.version);
       }
@@ -467,46 +590,24 @@ export const UpdateService = {
       priorId = readKey(ACTIVE_BUNDLE_ID_KEY) || 'builtin';
     }
 
-    let removeListener: (() => Promise<void>) | null = null;
-    try {
-      if (onProgress) {
-        const handle = await CapacitorUpdater.addListener('download', (event) => {
-          onProgress(Math.max(0, Math.min(100, Math.round(event.percent ?? 0))));
-        });
-        removeListener = () => handle.remove();
-      }
-
-      const bundle = await CapacitorUpdater.download({
-        url: update.url,
-        version: normalizeVersion(update.version),
-        checksum,
-      });
-
-      writeKey(PREV_BUNDLE_ID_KEY, priorId);
-      writeKey(PREV_BUNDLE_VERSION_KEY, priorVersion);
-      writeKey(ACTIVE_BUNDLE_ID_KEY, bundle.id);
-      writeKey(BUNDLE_VERSION_STORAGE_KEY, normalizeVersion(update.version));
-
-      if (options?.applyImmediately !== false) {
-        await CapacitorUpdater.set({ id: bundle.id });
-      }
-      return { bundleId: bundle.id, version: normalizeVersion(update.version) };
-    } finally {
-      if (removeListener) {
-        await removeListener().catch(() => undefined);
-      }
-    }
-  },
-
-  async applyDownloadedBundle(bundleId: string): Promise<void> {
-    if (!Capacitor.isNativePlatform()) return;
+    await clearLingeringServiceWorkers();
     await CapacitorUpdater.set({ id: bundleId });
+
+    // Record bundle metadata only once set() succeeds
+    writeKey(PREV_BUNDLE_ID_KEY, priorId);
+    writeKey(PREV_BUNDLE_VERSION_KEY, priorVersion);
+    writeKey(ACTIVE_BUNDLE_ID_KEY, bundleId);
+    if (version) {
+      writeKey(BUNDLE_VERSION_STORAGE_KEY, normalizeVersion(version));
+    }
   },
 
   async rollbackToPrevious(): Promise<{ restoredVersion: string }> {
     if (!Capacitor.isNativePlatform()) {
       throw new Error('Rollback is only available inside the installed Android APK.');
     }
+
+    await clearLingeringServiceWorkers();
 
     const state = await UpdateService.getBundleState();
     const faultyId = state.currentBundleId;

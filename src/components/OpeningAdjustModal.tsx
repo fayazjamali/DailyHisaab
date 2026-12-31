@@ -9,8 +9,31 @@ export const OpeningAdjustModal: React.FC = () => {
   const [accountStr, setAccountStr] = useState('');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [vvBox, setVvBox] = useState<{ top: number; height: number } | null>(null);
 
   const snap = openingAdjustDate ? getDaySnapshot(openingAdjustDate) : null;
+
+  useEffect(() => {
+    if (!openingAdjustDate) {
+      setVvBox(null);
+      return;
+    }
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => {
+      setVvBox({
+        top: Math.max(0, Math.round(vv.offsetTop)),
+        height: Math.max(260, Math.round(vv.height)),
+      });
+    };
+    update();
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    };
+  }, [openingAdjustDate]);
 
   useEffect(() => {
     if (!openingAdjustDate || !snap) return;
@@ -37,14 +60,17 @@ export const OpeningAdjustModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/50 backdrop-blur-[2px] animate-fade-in sm:items-center sm:p-4"
+      style={vvBox ? { top: `${vvBox.top}px`, height: `${vvBox.height}px` } : undefined}
+      className={`fixed left-0 right-0 z-50 flex items-end justify-center bg-[#141518]/45 backdrop-blur-[2px] animate-fade-in sm:items-center sm:p-4 ${
+        vvBox ? '' : 'inset-0'
+      }`}
       onClick={closeOpeningAdjustModal}
       role="dialog"
       aria-modal="true"
       aria-label="Adjust Opening Balance"
     >
       <div
-        className="w-full max-w-[460px] rounded-t-[28px] bg-white shadow-sheet animate-slide-up sm:rounded-[28px]"
+        className="max-h-[calc(100%-12px)] w-full max-w-[460px] overflow-y-auto rounded-t-[26px] bg-white shadow-sheet animate-slide-up sm:rounded-[26px]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">

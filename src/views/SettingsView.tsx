@@ -25,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { BackupPayload, CustomLabel } from '../types';
-import { useHisaab } from '../context/HisaabContext';
+import { parseBackupPayload, useHisaab } from '../context/HisaabContext';
 import {
   LABEL_COLOR_PALETTE,
   formatAuditTimestamp,
@@ -112,6 +112,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Import preview state
   const [importPreview, setImportPreview] = useState<BackupPayload | null>(null);
   const [importError, setImportError] = useState('');
+  const [showPasteImport, setShowPasteImport] = useState(false);
+  const [pasteBackupText, setPasteBackupText] = useState('');
 
   // Reset confirm state
   const [showResetModal, setShowResetModal] = useState(false);
@@ -248,21 +250,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const parseJsonBackup = (raw: string) => {
     setImportError('');
-    try {
-      const parsed = JSON.parse(raw) as BackupPayload;
-      if (
-        !parsed ||
-        !parsed.data ||
-        !Array.isArray(parsed.data.entries) ||
-        !Array.isArray(parsed.data.labels)
-      ) {
-        setImportError('Invalid RozKhata backup file format.');
-        return;
-      }
-      setImportPreview(parsed);
-    } catch {
-      setImportError('Could not read JSON file. Please pick a valid backup.');
+    const parsed = parseBackupPayload(raw);
+    if (!parsed) {
+      setImportError('Invalid RozKhata backup file format. Please pick or paste a valid .json backup.');
+      return;
     }
+    setImportPreview(parsed);
+    setShowPasteImport(false);
+    setPasteBackupText('');
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -272,6 +267,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     reader.onload = () => {
       parseJsonBackup(String(reader.result));
       if (fileInputRef.current) fileInputRef.current.value = '';
+    };
+    reader.onerror = () => {
+      setImportError('Could not read the selected file.');
     };
     reader.readAsText(file);
   };
@@ -284,9 +282,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         parseJsonBackup(res.content);
         return;
       }
-      if (res.picked === false) return;
+      if (res.cancelled) return;
+      if (res.error) {
+        setImportError(res.error);
+      }
     }
     fileInputRef.current?.click();
+  };
+
+  const handleLinkFolder = async () => {
+    const res = await linkDataFolder();
+    if (res.existingBackup) {
+      setImportPreview(res.existingBackup);
+    }
   };
 
   const handleConfirmImport = async () => {
@@ -811,11 +819,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {folderSync.humanPath}
               </p>
               <p className="text-[10.5px] text-emerald-700">
-                {folderSync.lastSyncedAt
-                  ? `Auto-updated: ${formatAuditTimestamp(folderSync.lastSyncedAt)}${folderSync.lastSizeBytes ? ` · ${formatBytes(folderSync.lastSizeBytes)}` : ''}`
-                  : isUrdu
-                    ? 'Offline istemal ke dauran rozkhata-data.json khud update hoti rehti hai.'
-                    : 'Continuously updates rozkhata-data.json offline so you can copy & restore anytime.'}
+                {folderSync.syncError
+                  ? `Sync note: ${folderSync.syncError}`
+                  : folderSync.lastSyncedAt
+                    ? `Auto-updated: ${formatAuditTimestamp(folderSync.lastSyncedAt)}${folderSync.lastSizeBytes ? ` · ${formatBytes(folderSync.lastSizeBytes)}` : ''}`
+                    : isUrdu
+                      ? 'Offline istemal ke dauran rozkhata-data.json khud update hoti rehti hai.'
+                      : 'Continuously updates rozkhata-data.json offline so you can copy & restore anytime.'}
               </p>
             </div>
           </div>
@@ -831,7 +841,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => void linkDataFolder()}
+              onClick={() => void handleLinkFolder()}
               className="flex h-8 items-center justify-center gap-1 rounded-xl bg-emerald-700 px-2 text-[11px] font-bold text-white hover:bg-emerald-800"
             >
               <FolderOpen className="h-3 w-3" />
@@ -860,13 +870,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={() => void exportBackupJson('download')}
-            className="flex h-11 w-full items-center justify-between rounded-2xl bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800"
+            className="flex h-11 w-full items-center justify-between rounded-2xl bg-[#141518] px-4 text-sm font-semibold text-white hover:bg-neutral-800"
           >
             <span className="inline-flex items-center gap-2.5">
-              <FileJson className="h-4 w-4 text-emerald-400" />
+              <FileJson className="h-4 w-4 text-[#CEF560]" />
               {t.exportJsonBtn}
             </span>
-            <Download className="h-4 w-4 text-slate-300" />
+            <Download className="h-4 w-4 text-neutral-300" />
           </button>
 
           <div className="grid grid-cols-2 gap-2">
@@ -919,6 +929,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </span>
             <span className="text-xs font-semibold text-blue-700">{t.restoreText}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setImportError('');
+              setShowPasteImport((v) => !v);
+            }}
+            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-[#F8F9FB] text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            <Copy className="h-3.5 w-3.5 text-slate-500" />
+            {isUrdu ? 'Ya Backup Text Paste Karein' : 'Or Paste Backup Text'}
+          </button>
+
+          {showPasteImport && (
+            <div className="space-y-2 rounded-2xl border border-slate-200 bg-[#F8F9FB] p-3 animate-pop-in">
+              <textarea
+                rows={4}
+                value={pasteBackupText}
+                onChange={(e) => setPasteBackupText(e.target.value)}
+                placeholder={
+                  isUrdu
+                    ? 'Copy kiya hua JSON backup text yahan paste karein...'
+                    : 'Paste copied RozKhata JSON backup text here...'
+                }
+                className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs font-mono text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#141518] focus:outline-none"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPasteImport(false);
+                    setPasteBackupText('');
+                  }}
+                  className="h-8 flex-1 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-600"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="button"
+                  disabled={!pasteBackupText.trim()}
+                  onClick={() => parseJsonBackup(pasteBackupText)}
+                  className="h-8 flex-1 rounded-xl bg-[#141518] text-xs font-bold text-white disabled:opacity-40"
+                >
+                  {isUrdu ? 'Preview & Restore' : 'Preview & Restore'}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {importError && (

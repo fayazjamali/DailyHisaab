@@ -2,6 +2,7 @@ import React from 'react';
 import {
   CheckCircle2,
   DownloadCloud,
+  ExternalLink,
   Loader2,
   Minimize2,
   RefreshCw,
@@ -25,6 +26,7 @@ interface UpdateModalProps {
   percent: number;
   errorText: string;
   onStartDownload: () => void;
+  onCancelDownload: () => void;
   onApplyReady: () => void;
   onMinimize: () => void;
   onClose: () => void;
@@ -36,6 +38,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   percent,
   errorText,
   onStartDownload,
+  onCancelDownload,
   onApplyReady,
   onMinimize,
   onClose,
@@ -65,7 +68,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-[3px] animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#141518]/50 p-4 backdrop-blur-[3px] animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ota-update-title"
@@ -75,13 +78,13 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
       }}
     >
       <div
-        className="w-full max-w-[390px] overflow-hidden rounded-[28px] bg-white shadow-2xl animate-pop-in"
+        className="w-full max-w-[390px] overflow-hidden rounded-[26px] border border-[#E6E8EE] bg-white shadow-2xl animate-pop-in"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 bg-[#0E1614] px-5 py-4 text-white">
+        {/* Clean Minimalist Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-[#EEF0F4] px-5 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-400">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#CEF560] text-[#141518]">
               {phase === 'downloading' || phase === 'applying' ? (
                 <Loader2 className="h-5 w-5 animate-spin" />
               ) : (
@@ -89,7 +92,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               )}
             </div>
             <div>
-              <h2 id="ota-update-title" className="text-[16px] font-bold leading-tight">
+              <h2 id="ota-update-title" className="text-[16px] font-bold leading-tight text-[#141518]">
                 {phase === 'ready'
                   ? isUrdu
                     ? `Update Tayar Hai (${versionTag})`
@@ -98,7 +101,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                     ? `Update Available (${versionTag})`
                     : `Update Available (${versionTag})`}
               </h2>
-              <p className="mt-0.5 text-[11.5px] font-medium text-emerald-200/90">
+              <p className="mt-0.5 text-[11.5px] font-medium text-neutral-500">
                 {phase === 'downloading'
                   ? `${percent}%${downloadedLabel && sizeLabel ? ` · ${downloadedLabel} / ${sizeLabel}` : ''}`
                   : phase === 'applying'
@@ -108,14 +111,10 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                     : phase === 'ready'
                       ? isUrdu
                         ? 'Download mukammal ho gaya'
-                        : 'Downloaded cleanly in background'
+                        : 'Downloaded cleanly'
                       : sizeLabel
-                        ? isUrdu
-                          ? `Download size: ${sizeLabel}`
-                          : `Download size: ${sizeLabel}`
-                        : isUrdu
-                          ? 'Chhota web update tayar hai'
-                          : 'Compact RozKhata web update'}
+                        ? `Download size: ${sizeLabel}`
+                        : 'Compact RozKhata update'}
               </p>
             </div>
           </div>
@@ -123,7 +122,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
           <button
             type="button"
             onClick={phase === 'downloading' ? onMinimize : onClose}
-            className="rounded-full p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F5F6F8] text-neutral-500 hover:bg-neutral-200 hover:text-[#141518]"
             aria-label={phase === 'downloading' ? 'Minimize' : 'Close'}
           >
             {phase === 'downloading' ? <Minimize2 className="h-4 w-4" /> : <X className="h-4 w-4" />}
@@ -132,29 +131,27 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
         {/* Body */}
         <div className="space-y-3.5 px-5 py-4">
-          {/* Size & Slow-Network Friendly Pill */}
           <div className="flex flex-wrap items-center gap-2">
             {sizeLabel && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-800">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#F5F6F8] px-2.5 py-1 text-[11px] font-bold text-[#141518]">
                 <DownloadCloud className="h-3.5 w-3.5 text-emerald-600" />
                 {sizeLabel}
               </span>
             )}
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
               <Wifi className="h-3.5 w-3.5" />
-              {isUrdu ? 'Slow Wi-Fi / Data aur background ready' : 'Slow Wi-Fi / Data & background safe'}
+              {isUrdu ? 'Slow Wi-Fi / Data ready' : 'Slow Wi-Fi & background safe'}
             </span>
           </div>
 
-          {/* Release Notes */}
           {update.notes.length > 0 && (
-            <div className="rounded-2xl bg-slate-50 p-3.5 ring-1 ring-slate-200/70">
-              <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+            <div className="rounded-2xl border border-[#EAECEF] bg-[#F8F9FB] p-3.5">
+              <p className="text-[10.5px] font-bold uppercase tracking-wider text-neutral-400">
                 {isUrdu ? 'Kya Naya Hai' : "What's New"}
               </p>
-              <ul className="mt-2 space-y-1.5">
+              <ul className="mt-2 max-h-40 space-y-1.5 overflow-y-auto">
                 {update.notes.map((note, idx) => (
-                  <li key={idx} className="flex items-start gap-2 text-xs leading-relaxed text-slate-700">
+                  <li key={idx} className="flex items-start gap-2 text-xs leading-relaxed text-neutral-700">
                     <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
                     <span>{note}</span>
                   </li>
@@ -163,8 +160,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             </div>
           )}
 
-          {/* Safe Data Assurance */}
-          <div className="flex items-center gap-2 rounded-xl bg-emerald-50/80 px-3 py-2 text-[11.5px] font-medium text-emerald-900">
+          <div className="flex items-center gap-2 rounded-xl bg-emerald-50/70 px-3 py-2 text-[11.5px] font-medium text-emerald-900">
             <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
             <span>
               {isUrdu
@@ -173,16 +169,15 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             </span>
           </div>
 
-          {/* Download Progress */}
           {(phase === 'downloading' || phase === 'applying' || phase === 'ready') && (
             <div className="space-y-1.5">
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EEF0F4]">
                 <div
-                  className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                  className="h-full rounded-full bg-[#141518] transition-all duration-300"
                   style={{ width: `${phase === 'applying' || phase === 'ready' ? 100 : Math.max(6, percent)}%` }}
                 />
               </div>
-              <p className="text-center text-[11px] font-semibold text-slate-500 tabular-nums">
+              <p className="text-center text-[11px] font-semibold text-neutral-500 tabular-nums">
                 {phase === 'applying'
                   ? isUrdu
                     ? 'App reload ho rahi hai...'
@@ -192,58 +187,91 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                       ? 'Install & Restart par click karein'
                       : 'Ready! Tap Install & Restart'
                     : isUrdu
-                      ? 'App minimize kar sakte hain — download background mein chalta rahega.'
-                      : 'You can minimize the app — downloading continues in the background.'}
+                      ? 'Download chal raha hai — minimize ya cancel kar sakte hain.'
+                      : 'Downloading — you can minimize or cancel anytime.'}
               </p>
             </div>
           )}
 
           {errorText && (
-            <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
-              {errorText}
-            </p>
+            <div className="space-y-2 rounded-xl bg-rose-50 px-3 py-2.5 text-xs font-semibold text-rose-700">
+              <p>{errorText}</p>
+              {update.releaseUrl && (
+                <a
+                  href={update.releaseUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#141518] underline underline-offset-2"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  {isUrdu ? 'GitHub se Direct APK Download Karein' : 'Download APK Directly from GitHub'}
+                </a>
+              )}
+            </div>
           )}
 
           {/* Actions */}
           {phase === 'downloading' ? (
-            <button
-              type="button"
-              onClick={onMinimize}
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold text-slate-800 hover:bg-slate-100"
-            >
-              <Minimize2 className="h-4 w-4" />
-              {isUrdu ? 'Background Mein Download Karein' : 'Continue in Background'}
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onCancelDownload}
+                className="h-11 flex-1 rounded-2xl border border-[#E2E5EC] bg-white text-xs font-bold text-neutral-700 hover:bg-[#F5F6F8]"
+              >
+                {isUrdu ? 'Cancel' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={onMinimize}
+                className="inline-flex h-11 flex-[1.6] items-center justify-center gap-1.5 rounded-2xl bg-[#141518] text-xs font-bold text-white hover:bg-neutral-800"
+              >
+                <Minimize2 className="h-3.5 w-3.5" />
+                {isUrdu ? 'Background Mein Chalayein' : 'Run in Background'}
+              </button>
+            </div>
           ) : phase === 'ready' ? (
             <button
               type="button"
               onClick={onApplyReady}
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 text-sm font-bold text-white shadow-sm hover:bg-emerald-700"
+              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[#141518] text-sm font-bold text-white hover:bg-neutral-800"
             >
               <RefreshCw className="h-4 w-4" />
               {isUrdu ? 'Install & Restart' : 'Install & Restart'}
             </button>
           ) : phase === 'applying' ? null : (
-            <div className="flex gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={onClose}
-                className="h-11 flex-1 rounded-2xl border border-slate-200 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                {isUrdu ? 'Later' : 'Later'}
-              </button>
-              <button
-                type="button"
-                onClick={handleUpdateClick}
-                className="inline-flex h-11 flex-[1.5] items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 text-sm font-bold text-white shadow-sm hover:bg-emerald-700"
-              >
-                <RefreshCw className="h-4 w-4" />
-                {phase === 'error'
-                  ? 'Retry'
-                  : sizeLabel
-                    ? `Update (${sizeLabel})`
-                    : 'Update Now'}
-              </button>
+            <div className="space-y-2 pt-1">
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="h-11 flex-1 rounded-2xl border border-[#E2E5EC] bg-white text-sm font-semibold text-neutral-700 hover:bg-[#F5F6F8]"
+                >
+                  Later
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUpdateClick}
+                  className="inline-flex h-11 flex-[1.6] items-center justify-center gap-1.5 rounded-2xl bg-[#141518] text-sm font-bold text-white hover:bg-neutral-800"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  {phase === 'error'
+                    ? 'Retry'
+                    : sizeLabel
+                      ? `Update (${sizeLabel})`
+                      : 'Update Now'}
+                </button>
+              </div>
+              {update.releaseUrl && (
+                <a
+                  href={update.releaseUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-center gap-1 pt-0.5 text-[11px] font-semibold text-neutral-400 hover:text-neutral-700"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  {isUrdu ? 'Ya browser se APK download karein' : 'Or download APK directly'}
+                </a>
+              )}
             </div>
           )}
         </div>

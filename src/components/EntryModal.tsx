@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -42,10 +42,11 @@ interface HistorySuggestion {
 }
 
 /**
- * Keyboard-friendly compact Entry Sheet with:
- * - Labels for BOTH Money In (e.g. Shop Sale, Client Collection) and Money Out (e.g. Expense, Suppliers)
- * - Smart 1-tap auto-suggestions from previous entries & history (description, wallet, label, optional amount)
- * - visualViewport tracking so sticky Save stays right above the Android soft keyboard
+ * Keyboard-friendly Entry Sheet:
+ * - Anchors directly to window.visualViewport so inputs, suggestions, and Save button
+ *   always remain clearly visible ABOVE the soft keyboard (never hidden behind it).
+ * - Places Amount & Details + Smart Suggestions at the top so no scrolling is needed while typing.
+ * - Enables full predictive keyboard suggestions (autoComplete/autoCorrect/spellCheck) on Details.
  */
 export const EntryModal: React.FC = () => {
   const {
@@ -78,7 +79,7 @@ export const EntryModal: React.FC = () => {
 
   const [showDateTimePickers, setShowDateTimePickers] = useState(false);
 
-  // Inline new label creation (can be Money In, Money Out, or Both!)
+  // Inline new label creation
   const [showNewLabel, setShowNewLabel] = useState(false);
   const [newLabelName, setNewLabelName] = useState('');
   const [newLabelUrdu, setNewLabelUrdu] = useState('');
@@ -91,23 +92,27 @@ export const EntryModal: React.FC = () => {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const [viewportStyle, setViewportStyle] = useState<React.CSSProperties>({});
+  // Exact visualViewport box so sheet + Save button always sit cleanly above the keyboard
+  const [vvBox, setVvBox] = useState<{ top: number; height: number } | null>(null);
 
   const amountRef = useRef<HTMLInputElement>(null);
   const descRef = useRef<HTMLInputElement>(null);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
+
+  const isUrdu = language === 'ur_roman';
 
   useEffect(() => {
-    if (!entryModalOpen) return;
-    const vv = window.visualViewport;
-    if (!vv) {
-      setViewportStyle({});
+    if (!entryModalOpen) {
+      setVvBox(null);
       return;
     }
+    const vv = window.visualViewport;
+    if (!vv) return;
+
     const update = () => {
-      const keyboardOffset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-      setViewportStyle({
-        maxHeight: `${Math.max(280, vv.height - 16)}px`,
-        marginBottom: keyboardOffset > 20 ? `${keyboardOffset}px` : undefined,
+      setVvBox({
+        top: Math.max(0, Math.round(vv.offsetTop)),
+        height: Math.max(260, Math.round(vv.height)),
       });
     };
     update();
@@ -118,6 +123,13 @@ export const EntryModal: React.FC = () => {
       vv.removeEventListener('scroll', update);
     };
   }, [entryModalOpen]);
+
+  const keepFieldAboveKeyboard = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    setTimeout(() => {
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 160);
+  }, []);
 
   useEffect(() => {
     if (!entryModalOpen) return;
@@ -161,12 +173,16 @@ export const EntryModal: React.FC = () => {
     }
 
     const timer = setTimeout(() => {
-      if (!editingEntry) amountRef.current?.focus();
-    }, 150);
+      if (!editingEntry) {
+        amountRef.current?.focus();
+      }
+      if (scrollBodyRef.current) {
+        scrollBodyRef.current.scrollTop = 0;
+      }
+    }, 160);
     return () => clearTimeout(timer);
   }, [entryModalOpen, editingEntry, entryDefaultType, entryDateOverride]);
 
-  // Filter active labels matching the active entry tab ('in' or 'out' or 'both') — already sorted recent-first!
   const visibleLabels = useMemo(() => {
     if (type === 'transfer') return [];
     return activeLabels.filter((lbl) => {
@@ -175,7 +191,6 @@ export const EntryModal: React.FC = () => {
     });
   }, [activeLabels, type]);
 
-  // Build smart ranked description suggestions from previous entries & history
   const suggestions = useMemo<HistorySuggestion[]>(() => {
     if (editingEntry) return [];
     const map = new Map<string, HistorySuggestion>();
@@ -184,11 +199,10 @@ export const EntryModal: React.FC = () => {
     for (const e of entries) {
       const desc = e.description.trim();
       if (!desc) continue;
-      // Prioritize same entry type (in / out / transfer)
       if (e.type !== type) continue;
       const key = desc.toLowerCase();
       if (query && !key.includes(query)) continue;
-      if (query && key === query) continue; // Already typed exact match
+      if (query && key === query) continue;
 
       const existing = map.get(key);
       if (existing) {
@@ -214,13 +228,11 @@ export const EntryModal: React.FC = () => {
 
     return Array.from(map.values())
       .sort((a, b) => {
-        // Prefix match boost when typing
         if (query) {
           const aStarts = a.text.toLowerCase().startsWith(query) ? 1 : 0;
           const bStarts = b.text.toLowerCase().startsWith(query) ? 1 : 0;
           if (aStarts !== bStarts) return bStarts - aStarts;
         }
-        // Frequency + recency ranking
         if (b.count !== a.count) return b.count - a.count;
         return b.lastTimestamp - a.lastTimestamp;
       })
@@ -245,7 +257,6 @@ export const EntryModal: React.FC = () => {
       setToWallet(wallet === 'dakhal' ? 'account' : 'dakhal');
       setSelectedLabelIds([]);
     } else {
-      // Keep only selected labels compatible with the switched tab ('both' always stays!)
       setSelectedLabelIds((prev) =>
         prev.filter((id) => {
           const lbl = labelsMap[id];
@@ -340,19 +351,22 @@ export const EntryModal: React.FC = () => {
     type === 'in'
       ? 'bg-emerald-600 hover:bg-emerald-700'
       : type === 'out'
-        ? 'bg-red-600 hover:bg-red-700'
-        : 'bg-blue-600 hover:bg-blue-700';
+        ? 'bg-rose-600 hover:bg-rose-700'
+        : 'bg-[#141518] hover:bg-neutral-800';
 
   const amountRing =
     type === 'in'
-      ? 'border-emerald-500/40 focus-within:border-emerald-500 bg-emerald-50/30'
+      ? 'border-emerald-500/40 focus-within:border-emerald-600 bg-emerald-50/35'
       : type === 'out'
-        ? 'border-red-500/40 focus-within:border-red-500 bg-red-50/30'
-        : 'border-blue-500/40 focus-within:border-blue-500 bg-blue-50/30';
+        ? 'border-rose-500/40 focus-within:border-rose-600 bg-rose-50/35'
+        : 'border-neutral-300 focus-within:border-[#141518] bg-[#F5F6F8]';
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/50 backdrop-blur-[2px] animate-fade-in sm:items-center sm:p-4"
+      style={vvBox ? { top: `${vvBox.top}px`, height: `${vvBox.height}px` } : undefined}
+      className={`fixed left-0 right-0 z-50 flex items-end justify-center bg-[#141518]/45 backdrop-blur-[2px] animate-fade-in sm:items-center sm:p-4 ${
+        vvBox ? '' : 'inset-0'
+      }`}
       onClick={closeEntryModal}
       role="dialog"
       aria-modal="true"
@@ -361,27 +375,26 @@ export const EntryModal: React.FC = () => {
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        style={viewportStyle}
-        className="flex w-full max-w-[480px] flex-col overflow-hidden rounded-t-[24px] bg-white shadow-sheet animate-slide-up sm:max-h-[90dvh] sm:rounded-[24px]"
+        className="flex max-h-[calc(100%-8px)] w-full max-w-[480px] flex-col overflow-hidden rounded-t-[26px] bg-white shadow-sheet animate-slide-up sm:max-h-[90dvh] sm:rounded-[26px]"
       >
         {/* Compact Sticky Header with live Date & Time pill */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#EEF0F4] px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
-            <h2 className="text-[15.5px] font-bold text-slate-900 whitespace-nowrap">
+            <h2 className="text-[15px] font-bold text-[#141518] whitespace-nowrap">
               {editingEntry ? t.editEntry : t.newEntry}
             </h2>
             <button
               type="button"
               onClick={() => setShowDateTimePickers((v) => !v)}
-              className="inline-flex h-7 items-center gap-1 rounded-full bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-200 whitespace-nowrap"
+              className="inline-flex h-7 items-center gap-1 rounded-full bg-[#F5F6F8] px-2.5 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-200 whitespace-nowrap"
               title={t.changeDateTime}
             >
-              <Clock className="h-3 w-3 text-slate-500" />
+              <Clock className="h-3 w-3 text-neutral-500" />
               <span>{formatDisplayDate(date, { short: true })}</span>
-              <span className="text-slate-400">·</span>
+              <span className="text-neutral-400">·</span>
               <span>{formatTime12h(time)}</span>
               <ChevronDown
-                className={`h-3 w-3 text-slate-400 transition-transform ${
+                className={`h-3 w-3 text-neutral-400 transition-transform ${
                   showDateTimePickers ? 'rotate-180' : ''
                 }`}
               />
@@ -390,19 +403,19 @@ export const EntryModal: React.FC = () => {
           <button
             type="button"
             onClick={closeEntryModal}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F5F6F8] text-neutral-500 hover:bg-neutral-200"
             aria-label={t.close}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Scrollable Compact Body */}
-        <div className="flex-1 space-y-2.5 overflow-y-auto px-4 py-3">
+        {/* Scrollable Body — Typed fields & Suggestions placed cleanly near the TOP above the keyboard */}
+        <div ref={scrollBodyRef} className="flex-1 space-y-2.5 overflow-y-auto px-4 py-2.5">
           {showDateTimePickers && (
-            <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-2.5 ring-1 ring-slate-200/80 animate-pop-in">
+            <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#EAECEF] bg-[#F8F9FB] p-2.5 animate-pop-in">
               <div>
-                <label className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <label className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-neutral-500">
                   <Calendar className="h-3 w-3" />
                   {t.date}
                 </label>
@@ -410,11 +423,11 @@ export const EntryModal: React.FC = () => {
                   type="date"
                   value={date}
                   onChange={(e) => setDate(e.target.value || getTodayISO())}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+                  className="w-full rounded-lg border border-[#E2E5EC] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#141518] focus:border-[#141518] focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <label className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-neutral-500">
                   <Clock className="h-3 w-3" />
                   {t.time}
                 </label>
@@ -422,7 +435,7 @@ export const EntryModal: React.FC = () => {
                   type="time"
                   value={time}
                   onChange={(e) => setTime(e.target.value || getCurrentTimeHHMM())}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+                  className="w-full rounded-lg border border-[#E2E5EC] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#141518] focus:border-[#141518] focus:outline-none"
                 />
               </div>
             </div>
@@ -435,13 +448,28 @@ export const EntryModal: React.FC = () => {
             </div>
           )}
 
-          {/* 3 Entry Type Tabs */}
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
+          {/* 1. Compact Type Switcher */}
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#F2F4F7] p-1">
             {(
               [
-                { id: 'in' as const, label: t.moneyIn, icon: ArrowDownLeft, activeCls: 'bg-emerald-600 text-white shadow-sm' },
-                { id: 'out' as const, label: t.moneyOut, icon: ArrowUpRight, activeCls: 'bg-red-600 text-white shadow-sm' },
-                { id: 'transfer' as const, label: t.transfer, icon: ArrowLeftRight, activeCls: 'bg-blue-600 text-white shadow-sm' },
+                {
+                  id: 'in' as const,
+                  label: isUrdu ? 'Paisa Aaya' : 'Money In',
+                  icon: ArrowDownLeft,
+                  activeCls: 'bg-emerald-600 text-white shadow-sm',
+                },
+                {
+                  id: 'out' as const,
+                  label: isUrdu ? 'Paisa Gaya' : 'Money Go',
+                  icon: ArrowUpRight,
+                  activeCls: 'bg-rose-600 text-white shadow-sm',
+                },
+                {
+                  id: 'transfer' as const,
+                  label: t.transfer,
+                  icon: ArrowLeftRight,
+                  activeCls: 'bg-[#141518] text-[#CEF560] shadow-sm',
+                },
               ]
             ).map(({ id, label, icon: Icon, activeCls }) => {
               const active = type === id;
@@ -450,8 +478,8 @@ export const EntryModal: React.FC = () => {
                   key={id}
                   type="button"
                   onClick={() => handleSwitchType(id)}
-                  className={`flex h-9 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 text-[12px] font-bold transition-all ${
-                    active ? activeCls : 'text-slate-600 hover:text-slate-900'
+                  className={`flex h-8 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 text-[11.5px] font-bold transition-all ${
+                    active ? activeCls : 'text-neutral-600 hover:text-[#141518]'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0 stroke-[2.5]" />
@@ -461,19 +489,21 @@ export const EntryModal: React.FC = () => {
             })}
           </div>
 
-          {/* Amount Input with inline comma preview & optional last-used amount hint */}
+          {/* 2. Amount Input (Right at the top, always above keyboard!) */}
           <div>
             <div
-              className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2 transition-colors focus-within:bg-white ${amountRing}`}
+              className={`flex items-center gap-2 rounded-2xl border-2 px-3 py-2 transition-colors focus-within:bg-white ${amountRing}`}
             >
-              <span className="text-base font-bold text-slate-400">Rs.</span>
+              <span className="text-sm font-bold text-neutral-400">Rs.</span>
               <input
                 ref={amountRef}
                 type="text"
                 inputMode="decimal"
                 enterKeyHint="next"
+                autoComplete="off"
                 placeholder={t.amountPlaceholder}
                 value={amountStr}
+                onFocus={(e) => keepFieldAboveKeyboard(e.currentTarget)}
                 onChange={(e) => {
                   setAmountStr(e.target.value.replace(/[^0-9.,]/g, ''));
                   setSuggestedAmountHint(null);
@@ -485,10 +515,10 @@ export const EntryModal: React.FC = () => {
                     descRef.current?.focus();
                   }
                 }}
-                className="min-w-0 flex-1 bg-transparent text-2xl font-bold tracking-tight text-slate-900 placeholder:text-slate-300 focus:outline-none tabular-nums"
+                className="min-w-0 flex-1 bg-transparent text-2xl font-bold tracking-tight text-[#141518] placeholder:text-neutral-300 focus:outline-none tabular-nums"
               />
               {parsedAmount > 0 ? (
-                <span className="shrink-0 rounded-md bg-white/90 px-2 py-0.5 text-[11px] font-bold text-slate-500 ring-1 ring-slate-200 tabular-nums">
+                <span className="shrink-0 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-neutral-600 ring-1 ring-[#E2E5EC] tabular-nums">
                   {formatPKR(parsedAmount)}
                 </span>
               ) : suggestedAmountHint ? (
@@ -498,16 +528,67 @@ export const EntryModal: React.FC = () => {
                     setAmountStr(String(suggestedAmountHint));
                     setSuggestedAmountHint(null);
                   }}
-                  className="shrink-0 rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white tabular-nums"
+                  className="shrink-0 rounded-full bg-[#141518] px-2.5 py-1 text-[11px] font-bold text-[#CEF560] tabular-nums"
                 >
                   Use {formatPKR(suggestedAmountHint)}
                 </button>
               ) : null}
             </div>
-            {error && <p className="mt-1 text-[11px] font-semibold text-red-600">{error}</p>}
+            {error && <p className="mt-1 text-[11px] font-semibold text-rose-600">{error}</p>}
           </div>
 
-          {/* Compact Wallet / Transfer Pills */}
+          {/* 3. Details / Note Input + Smart History Auto-Suggestions (RIGHT BELOW AMOUNT, always visible above keyboard!) */}
+          <div className="space-y-1.5">
+            <input
+              ref={descRef}
+              type="text"
+              inputMode="text"
+              enterKeyHint="done"
+              autoComplete="on"
+              autoCorrect="on"
+              autoCapitalize="sentences"
+              spellCheck={true}
+              placeholder={
+                type === 'in'
+                  ? isUrdu
+                    ? 'Details / Wajah (e.g. Ali store wasooli)'
+                    : 'Details / client (e.g. Ali store collection)'
+                  : type === 'out'
+                    ? isUrdu
+                      ? 'Details / Kharch (e.g. Chai, Bijli bill, Maal)'
+                      : 'Details (e.g. Tea, Electricity bill, Stock)'
+                    : t.transferDescPlaceholder
+              }
+              value={description}
+              onFocus={(e) => keepFieldAboveKeyboard(e.currentTarget)}
+              onChange={(e) => setDescription(e.target.value)}
+              maxLength={120}
+              className="w-full rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] px-3 py-2.5 text-[14px] font-medium text-[#141518] placeholder:text-neutral-400 focus:border-[#141518] focus:bg-white focus:outline-none"
+            />
+
+            {suggestions.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                {suggestions.map((s) => (
+                  <button
+                    key={s.text}
+                    type="button"
+                    onClick={() => handleApplySuggestion(s)}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-[#F2F4F7] px-2.5 text-[11px] font-semibold text-neutral-700 ring-1 ring-[#E2E5EC] transition-colors hover:bg-neutral-200 active:scale-95"
+                  >
+                    <span className="whitespace-nowrap">{s.text}</span>
+                    {s.count > 1 && (
+                      <span className="rounded-full bg-white px-1 text-[9.5px] font-bold text-neutral-400">
+                        {s.count}×
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 4. Compact Wallet / Transfer Pills */}
           {type !== 'transfer' ? (
             <div className="grid grid-cols-2 gap-2">
               {(
@@ -522,15 +603,25 @@ export const EntryModal: React.FC = () => {
                     key={id}
                     type="button"
                     onClick={() => setWallet(id)}
-                    className={`flex h-10 items-center justify-center gap-1.5 rounded-xl border px-2 transition-all ${
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2 transition-all ${
                       active
-                        ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
-                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                        ? id === 'dakhal'
+                          ? 'border-[#141518] bg-[#CEF560] text-[#141518] shadow-sm'
+                          : 'border-[#141518] bg-[#141518] text-white shadow-sm'
+                        : 'border-[#E2E5EC] bg-white text-neutral-700 hover:border-neutral-300'
                     }`}
                   >
-                    <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-emerald-400' : 'text-slate-500'}`} />
-                    <span className="text-[12.5px] font-bold whitespace-nowrap">{title}</span>
-                    <span className={`text-[10px] whitespace-nowrap ${active ? 'text-slate-300' : 'text-slate-400'}`}>
+                    <Icon
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        active ? (id === 'dakhal' ? 'text-[#141518]' : 'text-[#CEF560]') : 'text-neutral-500'
+                      }`}
+                    />
+                    <span className="text-[12px] font-bold whitespace-nowrap">{title}</span>
+                    <span
+                      className={`text-[10px] whitespace-nowrap ${
+                        active ? (id === 'dakhal' ? 'text-[#141518]/75' : 'text-neutral-300') : 'text-neutral-400'
+                      }`}
+                    >
                       ({sub})
                     </span>
                   </button>
@@ -545,8 +636,8 @@ export const EntryModal: React.FC = () => {
                   onClick={() => handleSetTransferDirection('dakhal')}
                   className={`flex h-10 flex-col items-center justify-center rounded-xl border px-2 transition-all ${
                     wallet === 'dakhal'
-                      ? 'border-blue-600 bg-blue-50 text-blue-700'
-                      : 'border-slate-200 bg-white text-slate-600'
+                      ? 'border-[#141518] bg-[#F0FAD2] text-[#141518]'
+                      : 'border-[#E2E5EC] bg-white text-neutral-600'
                   }`}
                 >
                   <span className="text-[12px] font-bold whitespace-nowrap">Dakhal → Account</span>
@@ -557,30 +648,28 @@ export const EntryModal: React.FC = () => {
                   onClick={() => handleSetTransferDirection('account')}
                   className={`flex h-10 flex-col items-center justify-center rounded-xl border px-2 transition-all ${
                     wallet === 'account'
-                      ? 'border-blue-600 bg-blue-50 text-blue-700'
-                      : 'border-slate-200 bg-white text-slate-600'
+                      ? 'border-[#141518] bg-[#F0FAD2] text-[#141518]'
+                      : 'border-[#E2E5EC] bg-white text-neutral-600'
                   }`}
                 >
                   <span className="text-[12px] font-bold whitespace-nowrap">Account → Dakhal</span>
                   <span className="text-[9.5px] opacity-80">{t.withdrawHint}</span>
                 </button>
               </div>
-              <p className="text-center text-[10.5px] text-slate-400">{t.transferNoteHint}</p>
+              <p className="text-center text-[10px] text-neutral-400">{t.transferNoteHint}</p>
             </div>
           )}
 
-          {/* Labels Row — multi-select enabled on BOTH Money In & Money Out, sorted most-recent first */}
+          {/* 5. Compact Labels Row */}
           {type !== 'transfer' && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[10.5px] font-semibold text-slate-400">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10.5px] font-semibold text-neutral-400">
                 <span>
-                  {language === 'ur_roman'
-                    ? 'Labels (1 ya zyada chunein · recent pehle)'
-                    : 'Labels (pick 1 or more · recent first)'}
+                  {isUrdu ? 'Labels (1 ya zyada chunein)' : 'Labels (optional · recent first)'}
                 </span>
                 {selectedLabelIds.length > 0 && (
-                  <span className="rounded-full bg-slate-900 px-1.5 py-0.5 text-[9.5px] font-bold text-white tabular-nums">
-                    {selectedLabelIds.length} selected
+                  <span className="rounded-full bg-[#141518] px-1.5 py-0.5 text-[9.5px] font-bold text-[#CEF560] tabular-nums">
+                    {selectedLabelIds.length}
                   </span>
                 )}
               </div>
@@ -593,7 +682,7 @@ export const EntryModal: React.FC = () => {
                       key={lbl.id}
                       type="button"
                       onClick={() => toggleLabelSelection(lbl.id)}
-                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold transition-all active:scale-95"
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold transition-all active:scale-95"
                       style={
                         selected
                           ? { backgroundColor: lbl.color, borderColor: lbl.color, color: '#FFFFFF' }
@@ -621,7 +710,7 @@ export const EntryModal: React.FC = () => {
                     .map((s) => (
                       <span
                         key={s.id}
-                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold text-white"
+                        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold text-white"
                         style={{
                           backgroundColor: s.color || '#64748B',
                           borderColor: s.color || '#64748B',
@@ -635,7 +724,7 @@ export const EntryModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowNewLabel((v) => !v)}
-                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-dashed border-slate-300 bg-white px-2.5 text-[11.5px] font-semibold text-slate-600"
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-dashed border-neutral-300 bg-white px-2.5 text-[11px] font-semibold text-neutral-600"
                 >
                   <Plus className="h-3 w-3" />
                   {t.newLabelBtn}
@@ -643,29 +732,31 @@ export const EntryModal: React.FC = () => {
               </div>
 
               {showNewLabel && (
-                <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 animate-pop-in">
+                <div className="space-y-2 rounded-xl border border-[#EAECEF] bg-[#F8F9FB] p-2.5 animate-pop-in">
                   <div className="grid grid-cols-2 gap-1.5">
                     <input
                       type="text"
                       placeholder={t.englishNameLabel}
                       value={newLabelName}
+                      onFocus={(e) => keepFieldAboveKeyboard(e.currentTarget)}
                       onChange={(e) => setNewLabelName(e.target.value)}
                       maxLength={28}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium focus:border-slate-900 focus:outline-none"
+                      className="rounded-lg border border-[#E2E5EC] bg-white px-2.5 py-1.5 text-xs font-medium focus:border-[#141518] focus:outline-none"
                     />
                     <input
                       type="text"
                       placeholder="Urdu / Roman Urdu"
                       value={newLabelUrdu}
+                      onFocus={(e) => keepFieldAboveKeyboard(e.currentTarget)}
                       onChange={(e) => setNewLabelUrdu(e.target.value)}
                       maxLength={28}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium focus:border-slate-900 focus:outline-none"
+                      className="rounded-lg border border-[#E2E5EC] bg-white px-2.5 py-1.5 text-xs font-medium focus:border-[#141518] focus:outline-none"
                     />
                   </div>
                   <div className="grid grid-cols-3 gap-1">
                     {(
                       [
-                        { id: 'out' as const, label: 'Money Out' },
+                        { id: 'out' as const, label: 'Money Go' },
                         { id: 'in' as const, label: 'Money In' },
                         { id: 'both' as const, label: 'Both' },
                       ]
@@ -676,8 +767,8 @@ export const EntryModal: React.FC = () => {
                         onClick={() => setNewLabelKind(opt.id)}
                         className={`h-7 rounded-lg text-[10.5px] font-bold transition-colors ${
                           newLabelKind === opt.id
-                            ? 'bg-slate-900 text-white'
-                            : 'bg-white text-slate-600 ring-1 ring-slate-200'
+                            ? 'bg-[#141518] text-white'
+                            : 'bg-white text-neutral-600 ring-1 ring-[#E2E5EC]'
                         }`}
                       >
                         {opt.label}
@@ -692,7 +783,7 @@ export const EntryModal: React.FC = () => {
                           type="button"
                           onClick={() => setNewLabelColor(c.hex)}
                           className={`h-5 w-5 rounded-full ${
-                            newLabelColor === c.hex ? 'scale-110 ring-2 ring-slate-900 ring-offset-1' : ''
+                            newLabelColor === c.hex ? 'scale-110 ring-2 ring-[#141518] ring-offset-1' : ''
                           }`}
                           style={{ backgroundColor: c.hex }}
                           aria-label={c.name}
@@ -703,7 +794,7 @@ export const EntryModal: React.FC = () => {
                       type="button"
                       onClick={handleCreateInlineLabel}
                       disabled={!newLabelName.trim()}
-                      className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
+                      className="rounded-lg bg-[#141518] px-3 py-1 text-xs font-bold text-white disabled:opacity-40"
                     >
                       {t.save}
                     </button>
@@ -713,79 +804,37 @@ export const EntryModal: React.FC = () => {
             </div>
           )}
 
-          {/* Description Input + Smart History Auto-Suggestions */}
-          <div className="space-y-1.5">
-            <input
-              ref={descRef}
-              type="text"
-              enterKeyHint="done"
-              placeholder={
-                type === 'in'
-                  ? language === 'ur_roman'
-                    ? 'Client / wajah (e.g. Ali store wasooli)'
-                    : 'Client / note (e.g. Ali store collection)'
-                  : type === 'out'
-                    ? t.whereToPlaceholder
-                    : t.transferDescPlaceholder
-              }
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              maxLength={120}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:bg-white focus:outline-none"
-            />
-
-            {suggestions.length > 0 && (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                {suggestions.map((s) => (
-                  <button
-                    key={s.text}
-                    type="button"
-                    onClick={() => handleApplySuggestion(s)}
-                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200/80 transition-colors hover:bg-slate-200 active:scale-95"
-                  >
-                    <span className="whitespace-nowrap">{s.text}</span>
-                    {s.count > 1 && (
-                      <span className="rounded-full bg-white px-1 text-[9.5px] font-bold text-slate-400">
-                        {s.count}×
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
           {/* Audit reason & history when editing */}
           {editingEntry && (
-            <div className="space-y-2 rounded-xl bg-slate-50 p-2.5 ring-1 ring-slate-200/70">
+            <div className="space-y-2 rounded-xl border border-[#EAECEF] bg-[#F8F9FB] p-2.5">
               <input
                 type="text"
                 placeholder={t.auditReasonPlaceholder}
                 value={editNote}
+                onFocus={(e) => keepFieldAboveKeyboard(e.currentTarget)}
                 onChange={(e) => setEditNote(e.target.value)}
                 maxLength={100}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
+                className="w-full rounded-lg border border-[#E2E5EC] bg-white px-2.5 py-1.5 text-xs font-medium text-[#141518] placeholder:text-neutral-400 focus:border-[#141518] focus:outline-none"
               />
               {editingEntry.editHistory && editingEntry.editHistory.length > 0 && (
                 <div>
                   <button
                     type="button"
                     onClick={() => setShowAuditLog((v) => !v)}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-600"
                   >
                     <History className="h-3 w-3" />
                     {t.editHistory} ({editingEntry.editHistory.length})
                   </button>
                   {showAuditLog && (
-                    <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5">
+                    <div className="mt-1.5 space-y-1 border-t border-[#E2E5EC] pt-1.5">
                       {[...editingEntry.editHistory].reverse().map((item, idx) => (
-                        <div key={idx} className="rounded-lg bg-white px-2 py-1 text-[10.5px] ring-1 ring-slate-100">
+                        <div key={idx} className="rounded-lg bg-white px-2 py-1 text-[10.5px] ring-1 ring-[#EAECEF]">
                           <div className="flex justify-between gap-2">
-                            <span className="font-semibold text-slate-700">{item.note}</span>
-                            <span className="shrink-0 text-slate-400">{formatAuditTimestamp(item.editedAt)}</span>
+                            <span className="font-semibold text-neutral-700">{item.note}</span>
+                            <span className="shrink-0 text-neutral-400">{formatAuditTimestamp(item.editedAt)}</span>
                           </div>
-                          <p className="text-slate-500">{item.summary}</p>
+                          <p className="text-neutral-500">{item.summary}</p>
                         </div>
                       ))}
                     </div>
@@ -796,17 +845,17 @@ export const EntryModal: React.FC = () => {
           )}
         </div>
 
-        {/* Sticky Footer Action Bar */}
-        <div className="shrink-0 border-t border-slate-100 bg-white px-4 py-2.5 safe-bottom">
+        {/* Sticky Footer Action Bar — always pinned cleanly above the keyboard */}
+        <div className="shrink-0 border-t border-[#EEF0F4] bg-white px-4 py-2 safe-bottom">
           <div className="flex items-center gap-2">
             {editingEntry && !confirmDelete && (
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-red-200 bg-red-50 text-red-600 hover:bg-red-100"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100"
                 aria-label={t.delete}
               >
-                <Trash2 className="h-[18px] w-[18px]" />
+                <Trash2 className="h-[17px] w-[17px]" />
               </button>
             )}
 
@@ -815,7 +864,7 @@ export const EntryModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="h-11 flex-1 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-700"
+                  className="h-10 flex-1 rounded-xl border border-[#E2E5EC] bg-white text-xs font-semibold text-neutral-700"
                 >
                   {t.cancel}
                 </button>
@@ -823,7 +872,7 @@ export const EntryModal: React.FC = () => {
                   type="button"
                   onClick={handleDelete}
                   disabled={saving}
-                  className="h-11 flex-1 rounded-xl bg-red-600 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                  className="h-10 flex-1 rounded-xl bg-rose-600 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
                 >
                   {t.confirmDelete}
                 </button>
@@ -832,7 +881,7 @@ export const EntryModal: React.FC = () => {
               <button
                 type="submit"
                 disabled={saving}
-                className={`h-11 w-full rounded-xl text-[14.5px] font-bold text-white shadow-sm transition-transform active:scale-[0.99] disabled:opacity-60 ${accentBtn}`}
+                className={`h-10 w-full rounded-xl text-[14px] font-bold text-white shadow-sm transition-transform active:scale-[0.99] disabled:opacity-60 ${accentBtn}`}
               >
                 {saving
                   ? t.saving
@@ -841,7 +890,7 @@ export const EntryModal: React.FC = () => {
                     : type === 'in'
                       ? t.saveMoneyIn
                       : type === 'out'
-                        ? t.saveMoneyOut
+                        ? (isUrdu ? t.saveMoneyOut : 'Save Money Go')
                         : t.saveTransfer}
               </button>
             )}

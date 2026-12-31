@@ -51,6 +51,7 @@ export const HistoryView: React.FC = () => {
   const [rangeEnd, setRangeEnd] = useState<string>(todayISO);
 
   const [walletFilter, setWalletFilter] = useState<WalletFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'in' | 'out'>('all');
   const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>([]);
   const [subView, setSubView] = useState<'summary' | 'entries'>('summary');
   const [onlyMismatches, setOnlyMismatches] = useState(false);
@@ -94,6 +95,11 @@ export const HistoryView: React.FC = () => {
         labelsMap
       ),
     [dailyRecords, effectiveRange.end, effectiveRange.start, entries, labelsMap, selectedLabelIds, walletFilter]
+  );
+
+  const filteredEntries = useMemo(
+    () => (typeFilter === 'all' ? summary.entries : summary.entries.filter((e) => e.type === typeFilter)),
+    [summary.entries, typeFilter]
   );
 
   const filterLabelOptions = useMemo(() => {
@@ -304,28 +310,68 @@ export const HistoryView: React.FC = () => {
           </div>
         )}
 
-        <div className="flex items-center gap-1.5 border-t border-slate-100 pt-2">
-          <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-          {(
-            [
-              { id: 'all' as const, label: t.allWallets },
-              { id: 'dakhal' as const, label: t.dakhalOnly },
-              { id: 'account' as const, label: t.accountOnly },
-            ]
-          ).map((w) => (
-            <button
-              key={w.id}
-              type="button"
-              onClick={() => setWalletFilter(w.id)}
-              className={`h-7 flex-1 rounded-lg text-[11.5px] font-bold transition-colors ${
-                walletFilter === w.id
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
-            >
-              {w.label}
-            </button>
-          ))}
+        <div className="space-y-2 border-t border-slate-100 pt-2">
+          <div className="flex items-center gap-1.5">
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            {(
+              [
+                { id: 'all' as const, label: t.allWallets },
+                { id: 'dakhal' as const, label: t.dakhalOnly },
+                { id: 'account' as const, label: t.accountOnly },
+              ]
+            ).map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => setWalletFilter(w.id)}
+                className={`h-7 flex-1 rounded-lg text-[11.5px] font-bold transition-colors ${
+                  walletFilter === w.id
+                    ? 'bg-[#141518] text-[#CEF560]'
+                    : 'bg-[#F5F6F8] text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {w.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                {
+                  id: 'all' as const,
+                  label: t.all,
+                  activeCls: 'bg-[#141518] text-white',
+                },
+                {
+                  id: 'in' as const,
+                  label: language === 'ur_roman' ? 'Paisa Aaya' : 'Money Came',
+                  activeCls: 'bg-emerald-600 text-white',
+                },
+                {
+                  id: 'out' as const,
+                  label: language === 'ur_roman' ? 'Paisa Gaya' : 'Money Gone',
+                  activeCls: 'bg-rose-600 text-white',
+                },
+              ]
+            ).map((tf) => (
+              <button
+                key={tf.id}
+                type="button"
+                onClick={() => {
+                  setTypeFilter(tf.id);
+                  if (tf.id !== 'all') setSubView('entries');
+                }}
+                className={`h-7 rounded-lg text-[11px] font-bold transition-colors ${
+                  typeFilter === tf.id
+                    ? tf.activeCls
+                    : 'bg-[#F5F6F8] text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {tf.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -523,10 +569,10 @@ export const HistoryView: React.FC = () => {
             type="button"
             onClick={() => setSubView('entries')}
             className={`h-8 rounded-lg px-3.5 text-xs font-bold transition-colors ${
-              subView === 'entries' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-900'
+              subView === 'entries' ? 'bg-[#141518] text-white' : 'text-slate-500 hover:text-slate-900'
             }`}
           >
-            {t.entriesTab} ({summary.entries.length})
+            {t.entriesTab} ({filteredEntries.length})
           </button>
         </div>
 
@@ -663,14 +709,14 @@ export const HistoryView: React.FC = () => {
             })}
           </div>
         )
-      ) : summary.entries.length === 0 ? (
+      ) : filteredEntries.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white/70 px-5 py-7 text-center">
           <p className="text-sm font-bold text-slate-700">{t.noMatchingEntries}</p>
           <p className="mt-1 text-xs text-slate-400">{t.noRecordsHint}</p>
         </div>
       ) : (
         <div className="space-y-2">
-          {summary.entries.map((entry) => (
+          {filteredEntries.map((entry) => (
             <EntryRow
               key={entry.id}
               entry={entry}

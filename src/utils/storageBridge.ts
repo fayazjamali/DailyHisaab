@@ -49,6 +49,7 @@ interface RozKhataStorageNative {
   }>;
   pickJsonFile(): Promise<{
     picked: boolean;
+    cancelled?: boolean;
     filename?: string;
     content?: string;
   }>;
@@ -97,7 +98,7 @@ export async function getStorageFolderInfo(): Promise<FolderSyncInfo> {
  */
 export async function autoSyncDataFile(
   jsonContent: string
-): Promise<{ ok: boolean; location: string; sizeBytes: number; linkedFolder: boolean } | null> {
+): Promise<{ ok: boolean; location: string; sizeBytes: number; linkedFolder: boolean; error?: string } | null> {
   if (!isNativeAndroidStorage()) return null;
   try {
     const res = await RozKhataStorage.syncDataFile({
@@ -110,13 +111,19 @@ export async function autoSyncDataFile(
       sizeBytes: res.sizeBytes,
       linkedFolder: res.linkedFolder,
     };
-  } catch {
-    return null;
+  } catch (err) {
+    return {
+      ok: false,
+      location: '',
+      sizeBytes: 0,
+      linkedFolder: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 
 /**
- * Attempts to read rozkhata-data.json from Documents/RozKhata Data or a linked SAF folder.
+ * Attempts to read rozkhata-data.json from Linked Folder, Documents/RozKhata Data, or Download/RozKhata.
  */
 export async function readAutoBackupFile(): Promise<{
   found: boolean;
@@ -147,48 +154,60 @@ export async function linkRozKhataDataFolder(): Promise<{
 
 export async function pickNativeJsonFile(): Promise<{
   picked: boolean;
+  cancelled?: boolean;
+  error?: string;
   filename?: string;
   content?: string;
 }> {
   if (!isNativeAndroidStorage()) return { picked: false };
   try {
     return await RozKhataStorage.pickJsonFile();
-  } catch {
-    return { picked: false };
+  } catch (err) {
+    return {
+      picked: false,
+      cancelled: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 
 /**
- * Exports JSON or CSV reliably on BOTH Android APK (Documents/RozKhata Data) and Web browsers.
+ * Exports JSON or CSV reliably on BOTH Android APK and Web browsers.
  */
 export async function saveExportFile(
   content: string,
   filename: string,
   mimeType: string
 ): Promise<{ method: 'download' | 'share'; location: string }> {
+  const cleanMime = mimeType.split(';')[0].trim() || 'application/octet-stream';
   if (isNativeAndroidStorage()) {
+    let exportErr: unknown = null;
     try {
-      const res = await RozKhataStorage.exportFile({ content, filename, mimeType });
+      const res = await RozKhataStorage.exportFile({ content, filename, mimeType: cleanMime });
       if (res.success) {
         return { method: 'download', location: res.location };
       }
-    } catch {
-      // Fall through to native share or web download
+    } catch (err) {
+      exportErr = err;
     }
+
+    // Native share sheet fallback inside Android APK (never use blob:<a download> in Capacitor WebView)
     try {
       const shared = await RozKhataStorage.shareFile({
         content,
         filename,
-        mimeType,
+        mimeType: cleanMime,
         title: filename,
       });
       if (shared.success) {
         return { method: 'share', location: shared.location };
       }
     } catch {
-      // Final fallback below
+      // Throw original export error if share also fails
     }
+    throw exportErr instanceof Error ? exportErr : new Error('Could not save backup file on device.');
   }
+
   downloadFile(content, filename, mimeType);
   return {
     method: 'download',
@@ -205,8 +224,9 @@ export async function shareExportFile(
   mimeType: string,
   title: string
 ): Promise<{ method: 'share' | 'download'; location: string }> {
+  const cleanMime = mimeType.split(';')[0].trim() || 'application/octet-stream';
   if (isNativeAndroidStorage()) {
-    const res = await RozKhataStorage.shareFile({ content, filename, mimeType, title });
+    const res = await RozKhataStorage.shareFile({ content, filename, mimeType: cleanMime, title });
     return {
       method: 'share',
       location: res.location || `Internal Storage → Documents → RozKhata Data → ${filename}`,
